@@ -434,3 +434,104 @@ Terraform should separate load balancer, listener, listener rules, target groups
 
 ### Validation and cleanup
 Verify listener rule priority, target health, security-group references and actual HTTP response. Delete the ALB, listeners and target group, then terminate targets and remove lab security groups/network resources.
+
+
+## 24. Terraform lab — Application Load Balancer with target group
+
+This example uses existing public subnet IDs and an existing target security group. The target security group must allow the application port from the ALB security group; do not allow the whole internet directly to the targets.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "vpc_id" {
+  type = string
+}
+variable "public_subnet_ids" {
+  type        = list(string)
+  description = "Subnets in at least two AZs with adequate free IPs"
+}
+variable "target_instance_ids" {
+  type        = list(string)
+  description = "Disposable test targets listening on port 80"
+}
+resource "aws_security_group" "alb" {
+  name        = "tier1-alb-lab"
+  description = "Public HTTP lab ingress"
+  vpc_id      = var.vpc_id
+  ingress {
+    description = "Lab HTTP ingress; restrict source CIDRs further where possible"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+resource "aws_lb" "app" {
+  name               = "tier1-alb-lab"
+  internal           = false
+  load_balancer_type = "application"
+  subnets            = var.public_subnet_ids
+  security_groups    = [aws_security_group.alb.id]
+}
+resource "aws_lb_target_group" "app" {
+  name     = "tier1-lab-targets"
+  port     = 80
+  protocol = "HTTP"
+  vpc_id   = var.vpc_id
+  health_check {
+    enabled             = true
+    path                = "/"
+    protocol            = "HTTP"
+    matcher             = "200-399"
+    healthy_threshold   = 3
+    unhealthy_threshold = 3
+    interval            = 30
+    timeout             = 5
+  }
+}
+resource "aws_lb_target_group_attachment" "app" {
+  for_each         = toset(var.target_instance_ids)
+  target_group_arn = aws_lb_target_group.app.arn
+  target_id        = each.value
+  port             = 80
+}
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.app.arn
+  port              = 80
+  protocol          = "HTTP"
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app.arn
+  }
+}
+output "load_balancer_dns_name" {
+  value = aws_lb.app.dns_name
+}
+output "target_group_arn" {
+  value = aws_lb_target_group.app.arn
+}
+~~~
+
+**Lab-only warning:** This intentionally exposes HTTP to the internet for a disposable demonstration. Production public applications should use HTTPS with ACM, a reviewed TLS policy, WAF where appropriate, access logging, restricted target security groups and an explicit client-to-target trust model. The target security group rule is an external prerequisite and is not created here.
+
+Verify target health and request behavior before cleanup. Remove listener and target attachments before deleting the ALB and target group. This example is unvalidated and does not implement production TLS or logging.
