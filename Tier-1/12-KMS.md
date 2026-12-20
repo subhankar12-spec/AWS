@@ -294,3 +294,159 @@ Manage KMS keys, aliases, key policies, grants and rotation explicitly. Be cauti
 - [Encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html#encrypt_context)
 - [KMS grants](https://docs.aws.amazon.com/kms/latest/developerguide/grants.html)
 
+
+
+---
+
+# Advanced engineering deep dive — cryptographic authorization, key lifecycle and recovery
+
+## 14. KMS mental model: key material, cryptographic operations and authorization
+
+AWS KMS is a managed key service that controls cryptographic operations and key access. It is not a general-purpose password vault or a place to store application secrets directly. Services such as EBS, S3, RDS and Secrets Manager integrate with KMS to encrypt data keys or data according to their service-specific encryption design.
+
+Distinguish:
+- KMS key: logical resource and policy/lifecycle boundary.
+- Key material: cryptographic material used by the key, managed by AWS or imported depending on key type.
+- Data key: plaintext and encrypted data key used for envelope encryption.
+- Grant: delegated permission mechanism often used by integrated AWS services.
+- Key policy: primary resource policy that controls access to a KMS key.
+- Alias: friendly name that points to a key; it is not the key itself.
+- Encryption context: non-secret authenticated additional context bound to supported cryptographic operations.
+
+KMS does not expose plaintext key material for ordinary symmetric KMS keys. Applications commonly use envelope encryption: KMS protects a data key, while the application or integrated service encrypts bulk data using that data key.
+
+## 15. Key policy and IAM policy interaction
+
+Every KMS key has a key policy. IAM policies alone do not automatically grant access unless the key policy enables IAM policy delegation for the account or otherwise grants the principal. This is a frequent source of AccessDenied errors.
+
+For an operation to succeed, check:
+1. The caller's IAM identity policy.
+2. The key policy and any delegation it allows.
+3. KMS grants where applicable.
+4. Explicit Deny from SCP, boundary, session or other applicable control.
+5. The exact key ARN and Region.
+6. Encryption context conditions.
+7. Whether the service integration uses a service principal or a forward access session.
+
+A key policy that grants account-root permission to delegate through IAM is not the same as granting every IAM principal every cryptographic action. The principal still needs an applicable IAM permission.
+
+## 16. Envelope encryption and data keys
+
+For envelope encryption, an application requests a data key from KMS. KMS returns a plaintext data key and an encrypted copy protected by the KMS key. The application encrypts data locally using the plaintext data key, stores the encrypted data key alongside ciphertext, then discards plaintext key material from memory when safe. During decryption, the application sends the encrypted data key to KMS and receives the plaintext data key for local decryption.
+
+This avoids sending large payloads through KMS and reduces cryptographic API calls. It creates application responsibilities:
+- Protect plaintext data keys in memory.
+- Store encrypted data keys with ciphertext.
+- Preserve the KMS key and permissions needed for recovery.
+- Use unique and appropriate encryption context.
+- Handle retries and KMS throttling.
+- Avoid logging plaintext keys or sensitive context.
+
+AWS Encryption SDK can provide higher-level envelope-encryption patterns and message formats; use a maintained library rather than inventing cryptographic framing.
+
+## 17. Key types and selection
+
+KMS supports symmetric and asymmetric keys and HMAC keys for different use cases. Symmetric encryption keys are common for AWS service encryption and envelope encryption. Asymmetric keys support encryption/decryption or signing/verification use cases with public/private key operations. HMAC keys support message authentication.
+
+Key origin and key store choices affect operational control:
+- AWS-generated key material is managed by KMS.
+- Imported key material has customer-controlled import lifecycle and expiration considerations.
+- Custom key stores change the key-material custody and availability model and add operational dependencies.
+- Multi-Region keys support related cryptographic operations across Regions but do not automatically replicate encrypted application data or create DR.
+
+Choose key type, usage and origin based on service integration, compliance, performance, availability and lifecycle needs. Not every key type is supported by every AWS service.
+
+## 18. Rotation, aliases and key replacement
+
+Automatic rotation changes backing key material for supported key types while preserving the logical KMS key ID and ARN. Rotation does not automatically re-encrypt every existing ciphertext under a new logical key. KMS can continue decrypting ciphertext created under prior backing material for the same key.
+
+Changing an alias to point to a new key is a different operation from rotating a key. Alias changes affect future operations that resolve the alias; they do not rewrite existing ciphertext metadata. Plan migration by inventorying encrypted data, updating writers, validating readers and retaining old keys until all data and backups are recoverable.
+
+Never schedule key deletion as routine cleanup without proving that no active data, snapshots, backups, logs or archived objects require the key. Key deletion can make retained ciphertext permanently unrecoverable.
+
+## 19. Grants and service integrations
+
+Grants delegate specific KMS permissions to AWS services or principals and are often created as part of service integrations. A grant is not a replacement for understanding the key policy. Inspect grantee principal, operations, constraints, retiring principal and grant token behavior where relevant.
+
+For EBS, RDS, S3 replication and other services, the service may need to use the key on behalf of the caller. The caller's permission and the service's grant/key-policy path can both matter. Use the service documentation for the exact integration rather than applying a generic key policy template.
+
+## 20. Encryption context
+
+Encryption context is non-secret authenticated additional data associated with supported cryptographic operations. It can bind ciphertext to application identifiers or resource context and can be used in policy conditions. It is not encrypted and may appear in logs, so never place passwords, tokens or sensitive personal data in it.
+
+If a decrypt request uses a different encryption context from the encrypt request, authentication fails. Treat context construction as part of the data format contract and version it carefully.
+
+## 21. Multi-Region keys and disaster recovery
+
+Multi-Region KMS keys are related keys in different Regions with shared key material properties for supported cryptographic use cases. They can simplify cross-Region decrypt scenarios, but they do not replicate S3 objects, EBS snapshots, databases or application state. Each Region still has independent policy, grants, aliases and operational dependencies.
+
+DR planning must include:
+- Replication or backup of encrypted data.
+- Availability of the destination Region key.
+- Key policy and grant configuration in the destination.
+- IAM and service roles.
+- Alias mapping and application configuration.
+- Recovery access during identity-provider or account incidents.
+- Tested decrypt and restore procedures.
+
+## 22. KMS quotas, latency and cost
+
+KMS cryptographic API requests are subject to quotas and can be throttled. High-volume applications that call KMS for every record may create latency and cost pressure. Envelope encryption and data-key caching can reduce calls, but caching introduces a security trade-off around plaintext key lifetime and memory exposure.
+
+Monitor request count, throttling, latency and key usage. Use exponential backoff with jitter for retryable throttling, while avoiding retry storms. Review key count, request volume, cross-Region use and custom key store cost.
+
+## 23. Operational runbooks
+
+### Runbook — S3 SSE-KMS request returns AccessDenied
+1. Identify the actual caller and exact object/key ARN.
+2. Confirm the object encryption key and Region.
+3. Check caller IAM permissions for required KMS operation.
+4. Check key policy and grants.
+5. Check bucket policy, endpoint policy and organization controls.
+6. Check encryption context and service integration path.
+7. Inspect CloudTrail KMS events and S3 request ID.
+8. Test a narrow permission change in non-production.
+
+### Runbook — EBS volume cannot attach or decrypt
+1. Confirm the volume and KMS key are in the correct Region.
+2. Check key state: enabled, not pending deletion and available.
+3. Check key policy and grants for the EC2/EBS integration and caller.
+4. Inspect CloudTrail KMS events and EC2 error details.
+5. Confirm snapshot and volume encryption lineage.
+6. Restore through an approved path; do not delete or replace the source snapshot before validating recovery.
+
+### Runbook — application cannot decrypt historical data after key migration
+1. Identify the key ARN recorded with the ciphertext or encrypted data key.
+2. Confirm the old key is enabled and not pending deletion.
+3. Check decrypt permissions and encryption context.
+4. Check whether alias now points to a different key.
+5. Test decryption with the original key in a controlled environment.
+6. Re-encrypt data through a versioned migration if required.
+7. Retain the old key until all backups and archives are verified.
+
+### Runbook — KMS throttling increases
+1. Inspect CloudWatch KMS request and throttling metrics.
+2. Identify the application/service and key responsible.
+3. Determine whether request volume spiked or retry behavior amplified traffic.
+4. Use envelope encryption or safe data-key caching where appropriate.
+5. Add bounded exponential backoff with jitter.
+6. Evaluate quota increase if justified and available.
+7. Load-test the revised design and monitor latency.
+
+## 24. Terraform and CLI lab acceptance criteria
+
+A safe lab creates a customer-managed symmetric KMS key with a narrowly scoped key policy, alias, rotation configuration where supported and a test workload that encrypts/decrypts a non-sensitive value. Demonstrate a denied request from an unauthorized role and a successful request from the approved role. If integrating S3 or EBS, test the full service path rather than only direct KMS API calls.
+
+Terraform should model key, alias, policy, rotation and service integration separately. Protect the key from accidental deletion, document deletion-window implications and never place plaintext secrets in Terraform variables or state. Verify policy behavior, CloudTrail events and successful recovery before cleanup. Do not schedule key deletion until all dependent ciphertext is intentionally disposable.
+
+## 25. Senior-level design questions
+
+- Explain envelope encryption and why services use data keys.
+- Why can an IAM policy allow kms:Decrypt while the real call still fails?
+- What is the difference between key rotation and alias replacement?
+- Why can deleting a KMS key destroy recoverability of old backups?
+- What is the purpose of encryption context and why must it not contain secrets?
+- How do grants differ from key policies?
+- What do Multi-Region keys solve and what do they not solve?
+- How do you reduce KMS request pressure without creating unacceptable key-caching risk?
+- How would you migrate encrypted data to a new key without downtime?
