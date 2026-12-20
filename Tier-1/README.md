@@ -55,3 +55,37 @@ Examples are educational starting points, not universal production blueprints. P
 ## Quality note
 
 A handbook can prepare you deeply, but no document guarantees passing every interview. Use the guides alongside hands-on practice, current AWS documentation and the ability to explain decisions under changing constraints.
+
+
+## Revised depth contract (v2)
+
+The existing guides are a starting consolidation, not the finished Tier 1 curriculum. The v2 revision will rebuild the service chapters around engineering competence rather than document length. Each chapter must explain not only what a feature is, but why it exists, how it behaves under load and failure, how to design it safely, how to operate it, and how to prove the configuration works.
+
+### Required coverage in every service chapter
+
+1. **First principles:** problem solved, service boundaries, core resource model, terminology, regional/global scope, control plane vs data plane where relevant.
+2. **Architecture and internals:** request lifecycle, data/control flows, dependencies, consistency and delivery semantics, state transitions, failure domains, service integrations.
+3. **Configuration mastery:** every major configuration dimension, defaults, interactions, constraints, quotas, scaling limits and operational consequences. Explain what changes when a setting is changed.
+4. **Production design:** reference architectures, multi-AZ/Region decisions, HA/DR, isolation, security boundaries, least privilege, encryption, networking, compliance and cost trade-offs.
+5. **Day-2 operations:** deployment/change strategy, upgrades, patching, capacity, backup/restore, monitoring, logging, audit, SLOs, alert design, runbooks and ownership.
+6. **Failure engineering:** symptom → hypotheses → evidence → diagnosis → safe remediation → verification. Include realistic incidents, misleading symptoms and rollback paths.
+7. **AWS Console lab:** prerequisites, exact navigation and values, rationale for each setting, validation evidence, expected results, cleanup and cost risks.
+8. **Terraform lab:** complete coherent project, pinned provider constraints, variables, locals, resources, outputs, dependencies, validation commands, plan review, apply, verification, drift/change handling and destroy. Mark anything not executed as unvalidated.
+9. **CLI and automation:** common operational commands with flags explained, expected output shape, scripting patterns, idempotency and safe automation practices.
+10. **Interview and design practice:** fundamentals, scenario questions, troubleshooting questions and senior-level trade-off discussions with reasoned answers—not one-line definitions.
+11. **Knowledge boundaries:** adjacent services and topics a DevOps engineer should understand, plus clearly marked specialist areas that need separate study.
+12. **References:** official AWS service docs, API/CLI references, quotas, pricing and Terraform Registry documentation.
+
+### Depth and quality gates
+
+- No generic section should be copied unchanged across services where service-specific behavior matters.
+- Every major feature must include its operational consequence and at least one realistic use case or failure mode.
+- Every lab must state prerequisites, validation and cleanup. A command without an explanation or expected observation is incomplete.
+- Terraform must be internally consistent. Syntax/provider validation must be reported honestly; unexecuted examples must be labelled unvalidated.
+- Production patterns and lab-only shortcuts must be visibly separated.
+- Interview answers must explain the reasoning and trade-offs expected from an engineer with production responsibility.
+- Do not claim a guide is complete because it is long. Review for missing concepts, incorrect assumptions, broken links, unsafe defaults and unexplained jargon.
+
+### Scope note
+
+The target is broad DevOps/Cloud Engineer competence for each core service, not every specialist feature or every AWS certification objective. The chapter must identify advanced specialist topics explicitly rather than implying they are covered. No handbook can guarantee a particular interview outcome.
