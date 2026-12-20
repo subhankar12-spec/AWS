@@ -308,3 +308,111 @@ Define load balancer, subnet mappings, listeners, certificates, target groups, h
 - [Target group health checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)
 - [ALB access logs](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html)
 
+
+
+---
+
+# Advanced engineering deep dive — load-balancer behavior and traffic operations
+
+## 14. Choose the load balancer from the traffic contract
+
+Application Load Balancer (ALB), Network Load Balancer (NLB) and Gateway Load Balancer (GWLB) solve different problems. Selection should begin with protocol, client behavior, target type, routing needs, source-address requirements, TLS termination, inspection and failure behavior—not with a generic preference for one product.
+
+| Dimension | ALB | NLB | GWLB |
+|---|---|---|---|
+| Primary layer | HTTP/HTTPS and gRPC-aware application routing | TCP, UDP, TLS and supported low-level flows | Transparent appliance traffic steering |
+| Routing | Host, path, header, query and other HTTP rules | Listener/port/protocol-oriented | GENEVE to registered appliances |
+| Typical use | Web/API ingress, microservices | High-performance L4, static IP needs, non-HTTP | Firewall and network virtual appliance fleets |
+| Client identity | HTTP forwarding headers; preserve/interpret carefully | Source IP behavior depends on target type and configuration | Depends on appliance and encapsulated flow |
+
+Understand TLS termination. If TLS terminates at ALB, the target may receive HTTP or re-encrypted HTTPS. The trust boundary, certificate lifecycle and application's view of the original scheme must be explicit. Forwarded headers must be trusted only when inserted by a trusted proxy path.
+
+## 15. ALB request processing and rule design
+
+An ALB listener accepts a protocol/port and evaluates listener rules by priority. Rules can match host, path, HTTP headers, query strings, source IP and method depending on supported conditions. A default action handles unmatched requests. Rules should be ordered deliberately: specific routes before broad catch-all behavior.
+
+Target groups define destination type, protocol, port, health checks, stickiness and attributes. Targets may be instances, IP addresses or Lambda depending on target group type. The target registration model changes operational responsibility: instance targets couple routing to instances; IP targets support containers and pod IPs but require address lifecycle management.
+
+For microservices, keep routing rules reviewable and avoid turning one ALB into an unbounded application routing control plane. Separate ingress boundaries where teams, trust levels or blast radii differ.
+
+## 16. Health checks are admission control
+
+A target being registered does not mean it should receive traffic. Health checks determine whether the load balancer considers a target eligible. Configure protocol, port, path, matcher, interval, timeout, healthy/unhealthy thresholds and success response carefully.
+
+A health endpoint should indicate readiness to serve the traffic routed to that target. A shallow process-is-alive endpoint can pass while the application cannot serve requests. Conversely, a health endpoint that depends on every downstream service can cause fleet-wide removal during a partial dependency outage and amplify the incident.
+
+Separate liveness from readiness in the application design. Readiness should fail when the instance cannot safely serve new work; liveness should indicate whether the process needs restart. Do not make health checks so sensitive that brief dependency latency removes every target simultaneously.
+
+Troubleshoot unhealthy targets by checking target health reason, target port, SG references, NACLs, route, listener binding, application logs, health path and response matcher. For IP targets, verify that the registered address still belongs to the intended workload.
+
+## 17. Connection lifecycle, draining and stickiness
+
+Deregistration delay allows in-flight requests to complete before a target is removed, within configured limits. It must align with application request duration and shutdown behavior. Long-lived connections, WebSockets, streaming and gRPC require explicit consideration; a default HTTP request assumption is insufficient.
+
+A safe termination sequence is: stop accepting new work, deregister or mark unready, allow in-flight work to drain, finish or checkpoint background jobs, flush telemetry, then terminate. If the application exits before the drain completes, users still see resets.
+
+Stickiness can improve session affinity but reduces balancing flexibility and can create hot targets. Prefer stateless application sessions or shared session stores. If stickiness is required, understand cookie duration, target replacement and failover behavior.
+
+## 18. TLS, certificates and security boundaries
+
+Use ACM-managed certificates where supported and define certificate renewal/rotation ownership. TLS policy selection must balance client compatibility with current security standards. For end-to-end encryption, decide whether the target connection is HTTP or HTTPS and how target certificate validation and application identity are handled.
+
+Security groups on ALB and targets should express the intended path: clients to ALB listener; ALB security group to target port and health-check port. Avoid opening target ports to the entire internet merely because the ALB is public. NLB security-group capabilities depend on how the NLB was created and its configuration; do not assume ALB rules apply identically.
+
+Use WAF where application-layer filtering is required and understand that it is an additional control, not a replacement for application validation. Access logs should be protected and retained according to data classification.
+
+## 19. Cross-zone, zonal behavior and resilience
+
+Understand cross-zone load balancing behavior for the specific load balancer type and configuration. A target group with uneven target distribution can produce uneven load if cross-zone behavior is disabled or constrained. Multi-AZ load balancers still depend on healthy targets and subnet capacity in each enabled AZ.
+
+For NLB, zonal DNS and client DNS caching can affect failover behavior. Static IP or Elastic IP requirements influence architecture. ALB subnet selection needs adequate free IP addresses for scaling and maintenance; undersized subnets can cause load balancer capacity problems even when application targets are healthy.
+
+Design for target failure, AZ impairment, deployment surge and connection draining. A load balancer does not create application availability if every target shares one dependency or one AZ.
+
+## 20. Observability and incident diagnosis
+
+Correlate load balancer metrics with target health, application telemetry and access logs. Important signals include request count, target response time, HTTP code counts, connection errors, rejected connections, active/new flows and healthy/unhealthy host counts as applicable to the LB type.
+
+Use access logs to inspect request path, target, response codes and timing. Protect logs because URLs, headers or client metadata may contain sensitive information depending on application behavior. Avoid logging secrets in query strings.
+
+### Runbook — ALB returns 5xx
+1. Separate load-balancer-generated errors from target-generated errors using metrics and access logs.
+2. Inspect target health and reason codes.
+3. Check target response time, application logs and dependency latency.
+4. Confirm listener rule priority and default action.
+5. Confirm target port, protocol, SG path and health-check configuration.
+6. Compare healthy target count across AZs.
+7. Check recent deployments, target registration and deregistration events.
+8. Roll back the application or listener change if evidence identifies it as the trigger.
+
+### Runbook — Targets are unhealthy but direct host test succeeds
+1. Test the exact health-check path, port and protocol from a network location matching the load balancer path.
+2. Verify the application binds to the target interface, not only loopback.
+3. Check SG references and NACL return traffic.
+4. Confirm matcher and redirect behavior; a redirect may not match configured success codes.
+5. Check TLS certificate/protocol expectations and target type.
+6. Verify the registered IP/port still points to the intended task or pod.
+
+### Runbook — Users see resets during deployment
+1. Inspect deregistration delay and target draining state.
+2. Check application shutdown hooks and maximum request duration.
+3. Confirm deployment removes targets from service before process exit.
+4. Check keep-alive, WebSocket and gRPC behavior.
+5. Adjust drain and shutdown timing based on measured request lifetimes.
+6. Re-run deployment with synthetic long-running requests.
+
+## 21. Terraform and console lab acceptance criteria
+
+A complete lab should create an isolated VPC or use an explicitly disposable existing network, deploy two targets across AZs, create a target group and health check, attach an ALB with listener rules, configure narrowly scoped SGs, enable access logging if the lab includes a protected log bucket, and expose DNS output. The lab must demonstrate a healthy target, an intentionally unhealthy target, rule routing and safe target draining.
+
+Terraform should separate load balancer, listener, listener rules, target groups, target attachments, security groups and log delivery permissions. Pin provider versions, make subnets and certificate ARNs explicit inputs, avoid embedding private keys, and validate the plan for internet exposure. Verify target health and HTTP responses after apply. Cleanup must remove attachments/listeners before the load balancer and account for retained logs.
+
+## 22. Senior design questions
+
+- When is ALB the wrong choice even for a web application?
+- How do you preserve the original client IP and scheme safely through multiple proxies?
+- Why can all targets become unhealthy during a database outage, and how do you prevent cascading failure?
+- How do long-lived connections change deployment draining?
+- What is the operational difference between instance and IP target types?
+- How do subnet IP exhaustion and cross-zone behavior affect load balancer availability?
+- How would you design ingress for public APIs and private internal services with different trust boundaries?
