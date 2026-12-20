@@ -440,3 +440,29 @@ Terraform should model instance profile, IAM policy, endpoint security groups an
 - How do you prevent a document from targeting every production node?
 - When is Parameter Store appropriate versus Secrets Manager?
 - How would you aggregate patch compliance across accounts?
+
+
+## 26. Guided AWS Console lab — register and operate a managed EC2 node
+
+**Objective:** Make a disposable EC2 instance a Systems Manager managed node, connect through Session Manager without inbound SSH, and execute a harmless Run Command.
+
+**Cost warning:** EC2, EBS, interface endpoints, CloudWatch Logs and KMS can incur charges. A private subnet without NAT may require multiple interface endpoints. Use a short-lived instance and remove endpoints after the lab.
+
+### Console procedure
+1. Open **IAM → Roles → Create role**. Select AWS service and EC2 as the trusted entity. Attach the managed-node permissions required by the current Systems Manager guidance, then review whether a narrower customer-managed policy is appropriate for production. Name the role tier1-ssm-lab-role.
+2. Open **EC2 → Instances → Launch instance**. Select a supported OS image with SSM Agent available, a small instance type, encrypted EBS and the lab role. Place it in a disposable subnet. Do not add inbound SSH rules.
+3. If the instance is private, provide outbound access through NAT or create the required Systems Manager interface endpoints in reachable subnets. Verify endpoint security groups allow HTTPS from the instance security group.
+4. Open **Systems Manager → Fleet Manager → Managed nodes**. Wait for the instance to appear Online. If it does not, diagnose agent, IAM and network prerequisites rather than opening SSH.
+5. Open **Systems Manager → Session Manager → Start session**. Select the managed node and start a shell session. Run harmless read-only commands such as hostname, uptime and disk usage.
+6. Open **Systems Manager → Run Command → Run command**. Select a safe document such as AWS-RunShellScript, target only the lab instance by ID or a dedicated lab tag, and run a harmless command. Review output and execution status.
+7. Inspect **Session Manager preferences** and configure logging only if the destination and KMS permissions are understood. Start another session and verify the expected audit evidence.
+
+### Validation
+- Instance appears Online in Managed nodes.
+- No inbound SSH/RDP rule is required.
+- Session Manager starts a shell and the operator can run a read-only command.
+- Run Command reports success and returns expected output.
+- CloudTrail records relevant management actions; configured session logging receives expected content.
+
+### Cleanup
+Terminate the instance, delete the lab role after detaching it, and remove interface endpoints and their security groups if they were created solely for this exercise. Remove lab log groups only after retaining any evidence you need.
