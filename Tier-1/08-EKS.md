@@ -339,7 +339,7 @@ A full EKS cluster creates billable control-plane and worker resources. This exa
 
 ```hcl
 terraform {
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.5.7"
   required_providers {
     aws = { source = "hashicorp/aws", version = ">= 6.59, < 7.0" }
   }
