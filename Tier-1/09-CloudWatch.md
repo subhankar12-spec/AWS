@@ -443,3 +443,30 @@ Terraform should explicitly manage log groups, retention, KMS association where 
 - How would you use SLOs and error budgets to influence deployment policy?
 - How do you diagnose a silent CloudWatch Agent failure?
 - How do you control telemetry cost without losing critical evidence?
+
+
+## 26. Guided AWS Console lab — log group, metric alarm and dashboard
+
+**Objective:** Create a log group with explicit retention, publish a test metric, configure an alarm and verify the notification path.
+
+**Cost warning:** Log ingestion, storage, custom metrics, alarms, dashboards and SNS delivery may incur charges. Use a short retention period and remove lab telemetry after testing.
+
+### Console procedure
+1. Open **CloudWatch → Logs → Log groups → Create log group**. Name it /tier1/lab/application. Set retention to 7 days. If testing KMS encryption, select a dedicated lab key and verify its key policy permits CloudWatch Logs use.
+2. Publish a harmless test log event using the console or CLI. Use structured JSON fields such as timestamp, level, service and status. Do not include credentials or personal data.
+3. Open **CloudWatch → Metrics** and locate the namespace/metric you intend to alarm on. If using a custom metric, publish a bounded dimension set such as Environment=lab; do not use request IDs as dimensions.
+4. Create an SNS topic and a subscription to an address you control. Confirm the subscription before relying on alarm notifications.
+5. Create a metric alarm with a clear threshold, period and evaluation count. Choose missing-data treatment deliberately. Configure SNS as the alarm action.
+6. Create a dashboard with a widget for the test metric and a widget for the alarm state.
+7. Trigger the alarm using a controlled metric value or a safe test threshold. Observe ALARM and OK transitions and confirm notification delivery.
+8. Open Logs Insights, select the test log group and run a bounded query over the recent time range.
+
+### Validation
+- Confirm log events arrive and retention is set.
+- Confirm metric namespace, name, dimensions and unit.
+- Confirm alarm state transitions and SNS subscription delivery.
+- Confirm dashboard references the intended metric.
+- Confirm the Logs Insights query returns the expected test event.
+
+### Cleanup
+Delete dashboard, alarm, SNS subscription/topic, log group and custom metric test resources. If KMS was used, verify no other log group depends on the key before scheduling deletion.
