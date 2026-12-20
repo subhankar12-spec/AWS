@@ -425,3 +425,115 @@ Terraform should manage trail, S3 bucket policy, encryption, logging, retention/
 
 ### Validation and cleanup
 Confirm the trail covers the intended Region scope, management event selectors are correct, the test event appears in Event history and log files arrive in S3. Delete the trail and lab bucket only after preserving any evidence you want to retain.
+
+
+## 26. Terraform lab — protected S3 destination and multi-Region trail
+
+This example creates a dedicated S3 bucket, a bucket policy permitting CloudTrail delivery for the current account, and a multi-Region management-event trail. It is a learning baseline; organization-wide trails and central log archive accounts require cross-account bucket and KMS policy design.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "bucket_name" {
+  type        = string
+  description = "Globally unique audit bucket name"
+}
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+resource "aws_s3_bucket" "audit" {
+  bucket = var.bucket_name
+}
+resource "aws_s3_bucket_public_access_block" "audit" {
+  bucket                  = aws_s3_bucket.audit.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+resource "aws_s3_bucket_versioning" "audit" {
+  bucket = aws_s3_bucket.audit.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+resource "aws_s3_bucket_server_side_encryption_configuration" "audit" {
+  bucket = aws_s3_bucket.audit.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+resource "aws_s3_bucket_policy" "audit" {
+  bucket = aws_s3_bucket.audit.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AWSCloudTrailAclCheck"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:GetBucketAcl"
+        Resource  = aws_s3_bucket.audit.arn
+        Condition = {
+          StringEquals = {
+            "aws:SourceArn" = format("arn:%s:cloudtrail:%s:%s:trail/tier1-audit-lab", data.aws_partition.current.partition, var.region, data.aws_caller_identity.current.account_id)
+          }
+        }
+      },
+      {
+        Sid       = "AWSCloudTrailWrite"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = format("%s/AWSLogs/%s/*", aws_s3_bucket.audit.arn, data.aws_caller_identity.current.account_id)
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl" = "bucket-owner-full-control"
+            "aws:SourceArn" = format("arn:%s:cloudtrail:%s:%s:trail/tier1-audit-lab", data.aws_partition.current.partition, var.region, data.aws_caller_identity.current.account_id)
+          }
+        }
+      }
+    ]
+  })
+}
+resource "aws_cloudtrail" "audit" {
+  name                          = "tier1-audit-lab"
+  s3_bucket_name                = aws_s3_bucket.audit.id
+  is_multi_region_trail         = true
+  enable_log_file_validation    = true
+  include_global_service_events = true
+  event_selector {
+    read_write_type           = "All"
+    include_management_events = true
+  }
+  depends_on = [aws_s3_bucket_policy.audit]
+}
+output "trail_arn" {
+  value = aws_cloudtrail.audit.arn
+}
+output "audit_bucket" {
+  value = aws_s3_bucket.audit.id
+}
+~~~
+
+### Apply and verify
+
+Run init, fmt, validate and plan. Review the bucket policy's SourceArn, account path and CloudTrail delivery principal. Apply in a disposable account, then use CloudTrail Event history and inspect the S3 bucket after allowing for delivery delay. This lab records management events; it does not enable S3 object-level data events. Data events must be added deliberately and scoped to the required resources.
+
+### Cleanup
+Destroy the trail first, then the bucket policy and bucket. Versioning means log objects and versions may need explicit deletion before bucket destruction. Do not use this lab bucket as the organization's only audit archive.
