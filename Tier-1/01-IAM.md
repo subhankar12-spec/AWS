@@ -1326,3 +1326,21 @@ You should be able to explain and demonstrate:
 - Identity incident response and attribution preservation.
 
 If you cannot explain why one identity is allowed and a nearby identity is denied, you do not yet understand the IAM design.
+
+
+## 28. Guided AWS Console lab — create a least-privilege workload role
+
+**Objective:** Create a role trusted by a disposable EC2 instance, attach a narrow permissions policy and verify both allowed and denied actions.
+
+### Console procedure
+1. Open **IAM → Policies → Create policy**. Use the visual or JSON editor to create a policy that allows only the required read action on one lab resource ARN. Avoid wildcard resource scope unless the action requires it and the reason is documented.
+2. Open **IAM → Roles → Create role**. Select EC2 as the trusted service, review the trust relationship and name the role tier1-iam-lab-ec2-role.
+3. Attach the customer-managed policy created in the previous step. Add tags for owner, environment and purpose.
+4. Open the role's Trust relationships tab and inspect the trust policy. Explain why it is distinct from the permissions policy.
+5. Launch or select a disposable EC2 instance and attach the role through its instance profile. Do not add access keys to the instance.
+6. Connect using Session Manager and run GetCallerIdentity. Execute the permitted API call, then attempt an unrelated action that should be denied.
+7. Open **CloudTrail → Event history** and inspect the allowed and denied API activity where recorded.
+8. Return to IAM and remove the test permission, then verify that the previously allowed action is denied.
+
+### Validation and cleanup
+Confirm the instance assumes the expected role, the permitted resource operation succeeds, unrelated access fails, and CloudTrail identifies the role session. Terminate the instance, detach the role and remove the lab policy/role after checking dependencies.
