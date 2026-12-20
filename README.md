@@ -1,42 +1,27 @@
-# AWS — Tier 1 Engineering & Interview Library
+# AWS — DevOps and Cloud Engineering Handbook
 
-Production-oriented AWS study material for DevOps and Cloud Engineers. The goal is to design, implement, secure, operate and troubleshoot real systems—not memorize service definitions.
+Production-oriented AWS study material for DevOps, Cloud and Platform Engineers. The goal is to design, implement, secure, operate and troubleshoot real systems—not memorize service definitions.
 
-## Tier 1 service library
+## Tier 1 — Core AWS services
 
-| # | Service | Handbook | Interview bank | Scenarios / labs |
-|---:|---|---|---|---|
-| 01 | IAM | [Read](./01-IAM/handbook.md) | [60 Q&A](./01-IAM/interview-questions.md) | [Open](./01-IAM/scenarios.md) · [Labs](./01-IAM/hands-on-labs.md) |
-| 02 | VPC | [Read](./02-VPC/handbook.md) | [Open](./02-VPC/interview-questions.md) | [Open](./02-VPC/scenarios-and-labs.md) |
-| 03 | EC2 | [Read](./03-EC2/handbook.md) | [Open](./03-EC2/interview-questions.md) | [Open](./03-EC2/scenarios-and-labs.md) |
-| 04 | S3 | [Read](./04-S3/handbook.md) | [Open](./04-S3/interview-questions.md) | [Open](./04-S3/scenarios-and-labs.md) |
-| 05 | Elastic Load Balancing | [Read](./05-ELB/handbook.md) | [Open](./05-ELB/interview-questions.md) | [Open](./05-ELB/scenarios-and-labs.md) |
-| 06 | EC2 Auto Scaling | [Read](./06-Auto-Scaling/handbook.md) | [Open](./06-Auto-Scaling/interview-questions.md) | [Open](./06-Auto-Scaling/scenarios-and-labs.md) |
-| 07 | ECR | [Read](./07-ECR/handbook.md) | [Open](./07-ECR/interview-questions.md) | [Open](./07-ECR/scenarios-and-labs.md) |
-| 08 | EKS | [Read](./08-EKS/handbook.md) | [Open](./08-EKS/interview-questions.md) | [Open](./08-EKS/scenarios-and-labs.md) |
-| 09 | CloudWatch | [Read](./09-CloudWatch/handbook.md) | [Open](./09-CloudWatch/interview-questions.md) | [Open](./09-CloudWatch/scenarios-and-labs.md) |
-| 10 | CloudTrail | [Read](./10-CloudTrail/handbook.md) | [Open](./10-CloudTrail/interview-questions.md) | [Open](./10-CloudTrail/scenarios-and-labs.md) |
-| 11 | Systems Manager | [Read](./11-Systems-Manager/handbook.md) | [Open](./11-Systems-Manager/interview-questions.md) | [Open](./11-Systems-Manager/scenarios-and-labs.md) |
-| 12 | KMS | [Read](./12-KMS/handbook.md) | [Open](./12-KMS/interview-questions.md) | [Open](./12-KMS/scenarios-and-labs.md) |
+Tier 1 is the foundation and the highest-priority study section. It contains one standalone, consolidated engineering handbook per service.
 
-Each service folder has a README with its learning sequence.
+**[Open the Tier 1 handbook index](./Tier-1/README.md)**
 
-## Tier 2 service library
+Services: IAM, VPC, EC2, S3, Elastic Load Balancing, EC2 Auto Scaling, ECR, EKS, CloudWatch, CloudTrail, Systems Manager and KMS.
 
-- [Tier 2 — 14 additional AWS services](./Tier-2/README.md) — managed databases, DNS, event-driven systems, CI/CD, governance, backup and content delivery.
+Each service handbook consolidates concepts, architecture, Console and CLI labs, Terraform, security, operational runbooks, interview Q&A, production scenarios and readiness checks.
+
+## Tier 2 — Additional AWS services
+
+**[Open the Tier 2 handbook index](./Tier-2/README.md)**
+
+Services include Route 53, RDS, DynamoDB, Secrets Manager, SQS, SNS, Lambda, CodeBuild, CodeDeploy, CodePipeline, Organizations, AWS Config, AWS Backup and CloudFront.
 
 ## Cross-service architecture and interview practice
 
-- [Production architecture patterns](./architecture-patterns.md) — how Tier 1 services work together in real platforms.
-- [Interview preparation framework](./interview-preparation.md) — how to answer design, troubleshooting and operational questions.
-
-## Standard format
-
-Each service pack includes:
-1. Detailed engineering handbook: mental model, architecture, internals, integrations, security, reliability, operations and cost.
-2. Interview bank: fundamentals through senior-level design and troubleshooting.
-3. Production scenarios: incident diagnosis and trade-offs.
-4. Hands-on labs: CLI/design exercises, validation and cleanup guidance.
+- [Production architecture patterns](./architecture-patterns.md) — how AWS services work together in real platforms.
+- [Interview preparation framework](./interview-preparation.md) — design, troubleshooting and operational interview practice.
 
 ## Documentation principles
 
@@ -44,12 +29,12 @@ Each service pack includes:
 - Prefer temporary credentials, least privilege, private networking and automation.
 - Explain trade-offs rather than presenting every feature as universally correct.
 - Use placeholders; never commit credentials or private customer data.
-- Validate service behavior, quotas and limits against current official AWS documentation.
+- Validate service behavior, quotas, pricing and provider schemas against current official documentation.
 - Include cost and cleanup guidance before billable labs.
 
 ## Study workflow
 
-Read one service handbook, draw its architecture and request flow from memory, answer questions aloud, solve scenarios, then complete labs in an authorized sandbox. Finish by explaining the design as if presenting in a production review.
+Read one service handbook, draw its architecture and request flow from memory, answer interview questions aloud, solve production scenarios, then complete the labs in an authorized sandbox. Finish by explaining the design as if presenting it in a production architecture review.
 
 ## Official references
 
