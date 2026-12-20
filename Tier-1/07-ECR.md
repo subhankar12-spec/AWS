@@ -431,3 +431,83 @@ Terraform should use explicit repository settings and policy documents, avoid wi
 
 ### Cleanup
 Delete test images, then delete the repository. Remove any temporary credentials from the local Docker credential store and ensure no access keys were created for the exercise.
+
+
+## 25. Terraform lab — private ECR repository with immutable tags
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "repository_name" {
+  type    = string
+  default = "tier1-lab/application"
+}
+resource "aws_ecr_repository" "application" {
+  name                 = var.repository_name
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+  tags = {
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+resource "aws_ecr_lifecycle_policy" "application" {
+  repository = aws_ecr_repository.application.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Expire old untagged lab images"
+      selection = {
+        tagStatus   = "untagged"
+        countType   = "sinceImagePushed"
+        countUnit   = "days"
+        countNumber = 14
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+output "repository_url" {
+  value = aws_ecr_repository.application.repository_url
+}
+output "repository_arn" {
+  value = aws_ecr_repository.application.arn
+}
+~~~
+
+### Apply and verify
+
+~~~bash
+terraform init
+terraform fmt -check
+terraform validate
+terraform plan -out=tfplan
+terraform show tfplan
+terraform apply tfplan
+aws ecr describe-repositories --repository-names tier1-lab/application
+aws ecr get-login-password --region us-east-1
+~~~
+
+Authenticate Docker using the password through a pipe rather than printing/storing it. Build and push a harmless sample image with a unique tag, then inspect the digest and scan findings. This lab's lifecycle policy is intentionally limited to untagged images; review the policy preview and preserve deployed digests before broadening it.
+
+### Destroy
+Delete test images from the repository before running terraform destroy. Confirm no deployment or other account relies on the repository.
