@@ -29,6 +29,7 @@ Production-oriented AWS study material for DevOps and Cloud Engineers. The goal 
 ## Cross-service architecture and interview practice
 - [Production architecture patterns](./architecture-patterns.md)
 - [Interview preparation framework](./interview-preparation.md)
+- [Tier 2 cross-service architecture patterns](./tier-2-architecture-patterns.md)
 
 ## Documentation principles
 - Production standards are separated from lab-only shortcuts.
