@@ -1064,3 +1064,265 @@ Treat IAM as security-sensitive code:
 - [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html)
 - [GitHub OIDC with AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
 
+
+
+---
+
+# Advanced engineering deep dive — authorization reasoning and identity operations at scale
+
+## 16. Treat authorization as a request-specific decision
+
+An IAM decision is not made by searching for one policy that contains Allow. The engineer must identify the actual principal, action, resource and request context, then determine which policy layers apply. An applicable explicit Deny overrides an Allow. An implicit Deny remains when no applicable Allow exists. Boundaries and organization guardrails constrain the maximum permissions that can be exercised.
+
+Before editing a policy, record:
+
+| Dimension | Evidence to collect |
+|---|---|
+| Principal | Account, role ARN, assumed-role session ARN, source identity and session tags |
+| Action | Exact API action, not merely the CLI command or console page |
+| Resource | Exact resource ARN and whether the action supports resource-level permissions |
+| Context | Region, source IP, VPC endpoint, organization ID, tags, MFA and relevant condition keys |
+| Policy layers | Identity, resource, trust, session, boundary, SCP/RCP and endpoint policies |
+| Service layer | KMS key policy, S3 ownership, EKS access/RBAC, database users or application authorization |
+
+### A repeatable AccessDenied investigation
+
+1. Run GetCallerIdentity in the exact environment that failed: shell, container, runner, pod or instance.
+2. Capture the complete API error and request ID.
+3. Verify account, Region, resource ARN and action.
+4. Determine whether the failure occurred while assuming a role or after the role session was established.
+5. Inspect explicit Deny statements first.
+6. Inspect identity and resource policies.
+7. Inspect boundaries, session policies, SCP/RCP and VPC endpoint policies.
+8. Inspect service-specific authorization such as KMS or Kubernetes RBAC.
+9. Correlate CloudTrail events and reproduce using the same principal and context.
+10. Change the narrowest control and test both the intended Allow and a nearby Deny case.
+
+Do not grant AdministratorAccess as a diagnostic shortcut. It hides the missing authorization edge and may turn a small deployment issue into a privilege-escalation path.
+
+## 17. Understand what each policy type does
+
+| Policy/control | Purpose | Grants permissions? |
+|---|---|---|
+| Identity policy | Grants actions to a user, group or role | Yes |
+| Resource policy | Grants access to principals on a supported resource | Yes, subject to service rules |
+| Trust policy | Defines who can assume a role | Grants assumption only |
+| Permissions boundary | Caps identity-policy permissions | No |
+| Session policy | Restricts an STS session | No |
+| SCP | Sets maximum permissions for member-account principals | No |
+| Resource control policy | Sets maximum permissions on supported resources in an organization | No |
+| VPC endpoint policy | Restricts requests through an endpoint | No, not by itself |
+| KMS key policy | Defines access to a KMS key and delegation | Yes, under KMS rules |
+
+A trust policy is not the role's permissions policy. The principal needs permission to call AssumeRole and the target role must trust that principal. After assumption, the role session's permissions determine what downstream AWS APIs it can call.
+
+Cross-account access should be treated as a two-sided relationship. The caller's account must allow the caller to make the request, and the resource-owning account must trust or authorize that caller. Applicable explicit Deny and guardrail controls can still block the request.
+
+### NotAction and NotResource
+
+NotAction means every action except the listed actions within the statement's scope. It does not mean “deny everything except.” The Effect and Resource scope still determine the outcome. NotResource similarly applies to every resource except those listed. Prefer explicit Action and Resource lists for normal workload policies. Use negated forms only when the complete logic is understood and tested.
+
+## 18. STS sessions, role chaining and attribution
+
+STS issues temporary credentials. SDK credential providers should retrieve and refresh these credentials; copying credentials manually into environment variables or files creates expiry and leakage risks.
+
+Design session behavior deliberately:
+- Request a duration appropriate to the workflow and security requirement.
+- Understand role maximum session duration and the shorter duration constraint that applies to role chaining.
+- Use meaningful session names without embedding sensitive data.
+- Use source identity where supported to preserve attribution through role assumptions.
+- Use session tags for ABAC only when the caller is trusted to assert those attributes.
+- Constrain who may pass session tags and transitive tags.
+- Use ExternalId for third-party confused-deputy mitigation where appropriate; it is not a password.
+
+Role chaining is common in multi-account delivery systems but adds trust edges, session limits and audit complexity. Prefer direct federation into a destination role where practical. If a broker account is needed, document every hop, constrain target roles and log assumptions centrally.
+
+## 19. Workforce identity and IAM Identity Center
+
+For human access, prefer federation through a corporate identity provider and AWS IAM Identity Center over permanent IAM users and long-lived access keys.
+
+A common access flow:
+1. Employee authenticates to the corporate identity provider.
+2. Corporate policy enforces authentication strength and MFA.
+3. Identity Center maps the user/group to an account and permission set.
+4. Identity Center provisions or uses the corresponding role in the target account.
+5. The user obtains temporary console or CLI credentials.
+6. CloudTrail records API activity under the assumed role session.
+
+Design separate permission sets for read-only investigation, development, deployment, security operations, platform administration and emergency access. Group membership and account assignments must follow joiner/mover/leaver processes. Review session duration, reauthentication and emergency access independently of the normal identity-provider dependency.
+
+Permission sets are not simply policies attached to an individual IAM user. Understand provisioning and propagation behavior before building automation around them.
+
+## 20. Workload identity: EC2, ECS, EKS and CI/CD
+
+### EC2 instance profiles
+
+Attach an IAM role through an instance profile and use the SDK default credential provider chain. Require IMDSv2 where compatible, set hop limit deliberately and prevent untrusted local workloads from reaching metadata credentials. Never bake access keys into AMIs, user data or configuration files.
+
+### ECS task role versus execution role
+
+The task execution role is used by the ECS agent/platform for operations such as image pulls and log delivery depending on configuration. The task role supplies credentials to application code inside the task. Giving application code the execution role's permissions unnecessarily broadens the application trust boundary.
+
+### EKS IRSA and Pod Identity
+
+IRSA uses the cluster OIDC provider and a role trust policy constrained by token audience and service-account subject. EKS Pod Identity uses the Pod Identity Agent and an association between a Kubernetes service account and an IAM role; its trust and operational dependencies differ.
+
+For either model:
+- Use a dedicated service account and role for each workload boundary.
+- Scope trust to the exact namespace and service account.
+- Avoid wildcard subjects across namespaces.
+- Treat Kubernetes RBAC and AWS IAM as separate authorization layers.
+- Test from inside the actual pod and confirm GetCallerIdentity.
+- Monitor trust-policy changes and unexpected role use.
+
+Do not mix IRSA and Pod Identity setup instructions; they are distinct credential-delivery mechanisms.
+
+### CI/CD OIDC federation
+
+A CI platform can exchange a signed OIDC token for temporary AWS credentials through AssumeRoleWithWebIdentity. Constrain the exact OIDC provider, audience and supported identity claims such as repository, branch, environment or workflow identity. Avoid trusting an entire organization when only one repository should deploy.
+
+Separate build, test, artifact publication and production deployment roles where permissions or approval boundaries differ. Combine AWS trust restrictions with source-control branch protection and environment approvals; neither layer replaces the other.
+
+## 21. ABAC and tag governance
+
+ABAC can reduce policy sprawl by comparing principal tags, resource tags and request tags. For example, a session with team=payments may access selected resources tagged team=payments.
+
+This is safe only if tag provenance is trustworthy. If a developer can change a resource's ownership tag or assert a privileged session tag, they may be able to cross the intended boundary.
+
+A production ABAC model needs:
+1. Canonical tag keys and allowed values.
+2. Restricted permissions to create, change and remove authorization tags.
+3. Required-tag enforcement during provisioning.
+4. Controls over who can assign principal/session tags.
+5. Auditing and drift reconciliation.
+6. Tests for missing tags, case sensitivity and unexpected values.
+7. A documented exception process for shared infrastructure.
+
+## 22. Multi-account governance and SCP rollout
+
+A mature environment commonly separates organization management, security tooling, log archive, shared services, network and workload accounts. Keep routine workloads and security tooling out of the organization management account wherever possible.
+
+SCPs are high-blast-radius guardrails. They do not grant permissions. A safe rollout process:
+- Start with a small set of high-confidence restrictions.
+- Test in a sandbox OU.
+- Check effects on service-linked roles and required AWS service operations.
+- Validate security, backup, logging and incident-response workflows.
+- Stage rollout by OU and account.
+- Maintain an approved emergency recovery path.
+- Monitor AccessDenied events after each rollout.
+
+Remember that SCP behavior differs for principals in the management account. Do not assume an SCP is a universal control over every identity in the organization.
+
+## 23. IAM audit and evidence
+
+Use CloudTrail management events for role, policy and trust changes; credential reports for IAM user credential hygiene; Access Analyzer for external access findings and policy validation; and Config/security tooling for drift and compliance evidence.
+
+These tools are evidence inputs, not proofs that a policy is safe. Policy simulation may not reproduce every runtime context key, resource policy interaction or service-specific authorization check. Last-accessed information also has scope and reporting limitations. Verify the real request path.
+
+## 24. Incident runbooks
+
+### CI pipeline suddenly returns AccessDenied
+
+1. Run GetCallerIdentity inside the failing job.
+2. Confirm OIDC issuer, audience and subject claims.
+3. Confirm the exact role ARN and target account.
+4. Check CloudTrail for failed role assumption and downstream API call.
+5. Compare trust and permissions policies with the last known-good version.
+6. Check SCP, boundary, session policy and environment restrictions.
+7. Confirm action, resource ARN and Region have not changed.
+8. Roll back the narrowest recent policy change if evidence supports it.
+9. Add regression tests for both the allowed deployment and forbidden identities.
+
+### EC2 workload cannot retrieve a secret
+
+1. Confirm the process is using the instance role rather than an unexpected environment credential.
+2. Run GetCallerIdentity on the instance.
+3. Verify the instance profile and role session.
+4. Check secret ARN, Region and exact Secrets Manager action.
+5. If customer-managed KMS is used, inspect key policy and KMS permissions.
+6. Check DNS and VPC endpoint/network path if the API is unreachable.
+7. Correlate CloudTrail events for Secrets Manager and KMS.
+8. Verify the workload can still not read unrelated secrets after the fix.
+
+### Developer unexpectedly has production access
+
+1. Preserve evidence and identify the exact role session.
+2. Review Identity Center group membership, account assignment and permission set.
+3. Inspect cross-account trust and role-assumption paths.
+4. Review ABAC tags and tag mutation permissions.
+5. Check SCPs, resource policies and boundaries.
+6. Remove the unauthorized assignment or trust path under incident procedure.
+7. Review CloudTrail for the scope of access and data changes.
+8. Add automated entitlement and policy regression checks.
+
+### Terraform can create a resource but cannot pass its role
+
+iam:PassRole is distinct from the permissions of the role being passed. Confirm the exact role ARN, receiving service, deployment principal permission and trust relationship. Constrain iam:PassedToService where supported. Do not grant PassRole on every role with Resource wildcard.
+
+## 25. Terraform IAM module engineering
+
+A reusable IAM module should expose a small, typed interface rather than accept arbitrary policy JSON from every caller without review. Include:
+- Explicit trust principals and conditions.
+- Reviewed permission policy documents.
+- Narrow PassRole resources and receiving-service conditions.
+- Optional permissions boundary where required by governance.
+- Stable role naming and path conventions.
+- Tags for owner, environment and purpose.
+- Outputs for role ARN/name, never credentials.
+- Policy validation and static analysis in CI.
+- Separate provisioning roles from ordinary application deployment roles.
+- Restricted Terraform state access.
+
+A role-provisioning pipeline should test positive and negative authorization. A deployment role may update the intended service but must not be able to alter its own trust policy, attach arbitrary administrator policies or pass an unrelated privileged role.
+
+### Example: narrow PassRole permission
+
+    {
+      "Version": "2012-10-17",
+      "Statement": [{
+        "Sid": "PassOnlyApplicationTaskRole",
+        "Effect": "Allow",
+        "Action": "iam:PassRole",
+        "Resource": "arn:aws:iam::123456789012:role/application/PaymentsTaskRole",
+        "Condition": {
+          "StringEquals": {
+            "iam:PassedToService": "ecs-tasks.amazonaws.com"
+          }
+        }
+      }]
+    }
+
+This is illustrative. Confirm the service principal and exact role ARN for the integration being deployed.
+
+## 26. Senior-level design questions
+
+### Design access for 30 accounts and 400 engineers
+
+Cover centralized workforce identity, group-to-permission-set mapping, account/OU boundaries, separation of production and non-production duties, time-bounded elevation where available, break-glass access, SCP guardrails, centralized audit, entitlement review and joiner/mover/leaver automation. Explain how access behaves when the corporate identity provider is unavailable.
+
+### Prevent a compromised CI repository from taking over the organization
+
+Constrain OIDC trust to exact repository and deployment context, separate environments and roles, require protected branches and approvals, isolate production accounts, deny organization administration and IAM privilege escalation to workload roles, log assumptions centrally and test denial boundaries. Explain why source-control controls and AWS IAM controls are both needed.
+
+### Why can the policy simulator say Allow while the real API fails?
+
+The simulator may not reproduce every request-context key, resource-policy interaction, organization control or service-specific authorization check. Confirm the real principal/action/resource/context, inspect CloudTrail and test the service-specific layer. Simulation is diagnostic evidence, not final authority.
+
+## 27. IAM practical mastery checklist
+
+You should be able to explain and demonstrate:
+- Authentication versus authorization, trust and service-native authorization.
+- Policy evaluation, explicit Deny, implicit Deny, boundaries, sessions and SCPs.
+- Failed role assumption versus failed API call after assumption.
+- Cross-account role design and resource-policy authorization.
+- Workload identity for EC2, ECS, EKS and CI/CD without static keys.
+- IRSA versus EKS Pod Identity.
+- iam:PassRole and privilege-escalation prevention.
+- Workforce federation and permission-set governance.
+- CloudTrail and Access Analyzer evidence.
+- ABAC tag provenance and privilege-escalation risks.
+- Safe organization guardrail rollout.
+- Terraform role modules with positive and negative tests.
+- Identity incident response and attribution preservation.
+
+If you cannot explain why one identity is allowed and a nearby identity is denied, you do not yet understand the IAM design.
