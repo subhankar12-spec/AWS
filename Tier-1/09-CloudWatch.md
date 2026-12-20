@@ -470,3 +470,94 @@ Terraform should explicitly manage log groups, retention, KMS association where 
 
 ### Cleanup
 Delete dashboard, alarm, SNS subscription/topic, log group and custom metric test resources. If KMS was used, verify no other log group depends on the key before scheduling deletion.
+
+
+## 27. Terraform lab — log group, metric alarm and dashboard
+
+This example creates a retained log group, SNS topic, alarm on an AWS-managed EC2 metric and a simple dashboard. The EC2 metric is used to keep the lab self-contained; a real service should alarm on meaningful application-level signals.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "notification_email" {
+  type        = string
+  description = "Email address controlled by the lab operator"
+}
+resource "aws_cloudwatch_log_group" "application" {
+  name              = "/tier1/lab/application"
+  retention_in_days = 7
+  tags = {
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+resource "aws_sns_topic" "alarms" {
+  name = "tier1-lab-alarms"
+}
+resource "aws_sns_topic_subscription" "email" {
+  topic_arn = aws_sns_topic.alarms.arn
+  protocol  = "email"
+  endpoint  = var.notification_email
+}
+resource "aws_cloudwatch_metric_alarm" "ec2_cpu" {
+  alarm_name          = "tier1-lab-ec2-cpu"
+  alarm_description   = "Learning alarm; replace with service SLO signals in production"
+  namespace           = "AWS/EC2"
+  metric_name         = "CPUUtilization"
+  statistic           = "Average"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = 80
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  dimensions = {
+    InstanceId = "i-0123456789abcdef0"
+  }
+  alarm_actions = [aws_sns_topic.alarms.arn]
+}
+resource "aws_cloudwatch_dashboard" "lab" {
+  dashboard_name = "tier1-lab"
+  dashboard_body = jsonencode({
+    widgets = [{
+      type   = "metric"
+      x      = 0
+      y      = 0
+      width  = 12
+      height = 6
+      properties = {
+        metrics = [["AWS/EC2", "CPUUtilization", "InstanceId", "i-0123456789abcdef0"]]
+        period  = 300
+        stat    = "Average"
+        region  = var.region
+        title   = "Lab EC2 CPU"
+      }
+    }]
+  })
+}
+output "log_group_name" {
+  value = aws_cloudwatch_log_group.application.name
+}
+output "alarm_arn" {
+  value = aws_cloudwatch_metric_alarm.ec2_cpu.arn
+}
+~~~
+
+Replace the example instance ID with a real disposable instance ID before apply. Confirm the SNS email subscription manually. The example does not create an EC2 instance or publish a custom metric; it demonstrates CloudWatch resource wiring only.
+
+### Verify and clean up
+
+Check the log group retention, alarm configuration, alarm state history, SNS subscription confirmation and dashboard. Run terraform destroy after the exercise. Delete test logs if retention policy and audit requirements permit.
