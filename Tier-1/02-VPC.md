@@ -761,3 +761,165 @@ A Terraform plan is not a network test. The lab is complete only after DNS, rout
 
 ### Cleanup
 Terminate any test instances first. Delete custom security groups after removing dependencies, then route-table associations/routes, custom route tables, subnets, IGW attachment and IGW, and finally the VPC. Confirm the VPC is empty before deletion.
+
+
+## 28. Terraform lab — reusable two-AZ VPC foundation
+
+**Scope:** This compact foundation creates a VPC, two public and two private subnets, an Internet Gateway, explicit route tables and an application security group. It intentionally omits NAT Gateways to avoid ongoing lab charges; private subnets therefore have no general internet egress. Add NAT or service endpoints only when the workload requires them.
+
+**Unvalidated note:** This is a teaching implementation, not a validated production module. Run it with the pinned provider version in a disposable account and review current quotas, provider schemas and pricing before apply.
+
+### versions.tf and providers.tf
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+~~~
+
+### variables.tf
+
+~~~hcl
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "name" {
+  type    = string
+  default = "tier1-network-lab"
+}
+variable "vpc_cidr" {
+  type    = string
+  default = "10.40.0.0/16"
+}
+variable "availability_zones" {
+  type    = list(string)
+  default = ["us-east-1a", "us-east-1b"]
+}
+~~~
+
+### main.tf
+
+~~~hcl
+locals {
+  public_subnets = {
+    public_a = { az = var.availability_zones[0], cidr = "10.40.1.0/24" }
+    public_b = { az = var.availability_zones[1], cidr = "10.40.2.0/24" }
+  }
+  private_subnets = {
+    private_a = { az = var.availability_zones[0], cidr = "10.40.11.0/24" }
+    private_b = { az = var.availability_zones[1], cidr = "10.40.12.0/24" }
+  }
+  common_tags = {
+    Project     = var.name
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+resource "aws_vpc" "this" {
+  cidr_block           = var.vpc_cidr
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags = merge(local.common_tags, { Name = var.name })
+}
+resource "aws_internet_gateway" "this" {
+  vpc_id = aws_vpc.this.id
+  tags   = merge(local.common_tags, { Name = format("%s-igw", var.name) })
+}
+resource "aws_subnet" "public" {
+  for_each                = local.public_subnets
+  vpc_id                  = aws_vpc.this.id
+  availability_zone       = each.value.az
+  cidr_block              = each.value.cidr
+  map_public_ip_on_launch = false
+  tags = merge(local.common_tags, {
+    Name = format("%s-%s", var.name, each.key)
+    Tier = "public"
+  })
+}
+resource "aws_subnet" "private" {
+  for_each          = local.private_subnets
+  vpc_id            = aws_vpc.this.id
+  availability_zone = each.value.az
+  cidr_block        = each.value.cidr
+  tags = merge(local.common_tags, {
+    Name = format("%s-%s", var.name, each.key)
+    Tier = "private"
+  })
+}
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.this.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.this.id
+  }
+  tags = merge(local.common_tags, { Name = format("%s-public-rt", var.name) })
+}
+resource "aws_route_table_association" "public" {
+  for_each       = aws_subnet.public
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.public.id
+}
+resource "aws_route_table" "private" {
+  for_each = local.private_subnets
+  vpc_id   = aws_vpc.this.id
+  tags = merge(local.common_tags, {
+    Name = format("%s-%s-rt", var.name, each.key)
+  })
+}
+resource "aws_route_table_association" "private" {
+  for_each       = aws_subnet.private
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.private[each.key].id
+}
+resource "aws_security_group" "application" {
+  name        = format("%s-application", var.name)
+  description = "Application SG; add narrowly scoped ingress from an approved ALB SG"
+  vpc_id      = aws_vpc.this.id
+  tags        = merge(local.common_tags, { Name = format("%s-application", var.name) })
+}
+output "vpc_id" {
+  value = aws_vpc.this.id
+}
+output "public_subnet_ids" {
+  value = { for k, v in aws_subnet.public : k => v.id }
+}
+output "private_subnet_ids" {
+  value = { for k, v in aws_subnet.private : k => v.id }
+}
+~~~
+
+### Execute and verify
+
+~~~bash
+terraform init
+terraform fmt -check -recursive
+terraform validate
+terraform plan -out=tfplan
+terraform show tfplan
+terraform apply tfplan
+aws ec2 describe-route-tables --filters Name=vpc-id,Values=$(terraform output -raw vpc_id)
+~~~
+
+Review that only public subnets have an IGW default route. Private route tables intentionally contain only the local route. Confirm subnet AZs, CIDRs, DNS attributes and tags in the console. This project does not create NAT or endpoints, so private workloads cannot reach public internet or AWS APIs unless another approved path exists.
+
+### Production extensions
+
+Add per-AZ NAT Gateways only where outbound IPv4 is required and budgeted. Add gateway/interface endpoints for supported AWS services. Add VPC Flow Logs with a protected destination, centralized DNS Resolver design, IPv6 where required, route segmentation and network inspection only after defining the threat model. Do not add a default 0.0.0.0/0 ingress rule to the application SG.
+
+### Destroy
+
+~~~bash
+terraform destroy
+~~~
+
+Before destroy, confirm no workload or shared resource uses the VPC. This HCL has not been executed in the target account; do not interpret it as a validated production module.
