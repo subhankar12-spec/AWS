@@ -89,3 +89,32 @@ The existing guides are a starting consolidation, not the finished Tier 1 curric
 ### Scope note
 
 The target is broad DevOps/Cloud Engineer competence for each core service, not every specialist feature or every AWS certification objective. The chapter must identify advanced specialist topics explicitly rather than implying they are covered. No handbook can guarantee a particular interview outcome.
+
+
+---
+
+## v2 engineering revision status
+
+The v2 branch is a deeper revision of the merged Tier 1 baseline. It adds service-specific engineering chapters, operational runbooks, additional Console exercises and Terraform reference implementations. The goal is to make Tier 1 materially more rigorous than the current Tier 2 material.
+
+### v2 review principles
+- Treat each service as an engineering system with lifecycle, dependencies, failure modes, security and operational ownership.
+- Explain the actual request/data/control path rather than relying on feature lists.
+- Include practical Console steps with validation and cleanup.
+- Include Terraform examples that show resource relationships and deployment workflow.
+- Separate lab simplifications from production architecture.
+- Include incident runbooks and senior-level design questions.
+- Never label code as validated unless it has been executed against the stated Terraform/provider versions and AWS service behavior.
+
+### Validation status
+The Terraform examples in this revision are **not yet execution-validated**. The current working environment does not have the Terraform CLI installed, and no AWS apply has been performed. Treat the HCL as a reviewable learning implementation, not as verified production code. Before this revision is marked ready:
+1. Run terraform fmt and terraform validate for each self-contained example.
+2. Resolve provider schema/deprecation warnings against the pinned provider.
+3. Review IAM policies, trust relationships and destructive lifecycle behavior.
+4. Apply the labs in a disposable AWS account where cost permits.
+5. Capture expected outputs and verify cleanup.
+6. Check internal Markdown links, code fences and heading structure.
+7. Review service-specific coverage against current AWS documentation.
+
+### Important production distinction
+A low-cost lab may intentionally omit multi-AZ NAT, private-only endpoints, central logging, WAF, organization controls, backup isolation or production-grade access boundaries. Such omissions must be called out and must not be copied into production without design review. The guides describe production considerations but do not replace threat modelling, architecture review, compliance requirements or service-specific AWS documentation.
