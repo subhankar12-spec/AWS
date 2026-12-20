@@ -477,3 +477,77 @@ Terraform should model key, alias, policy, rotation and service integration sepa
 
 ### Cleanup
 Delete test ciphertext and any dependent lab resources. Schedule key deletion only after confirming that no bucket, volume, snapshot, log group or backup depends on the key. Understand the mandatory waiting period and irreversibility before confirming deletion.
+
+
+## 27. Terraform lab — customer-managed symmetric KMS key
+
+This example creates a symmetric KMS key, alias and rotation configuration. The key policy enables the owning account to delegate key use through IAM; it does not itself grant every principal cryptographic permissions. Add explicit IAM permissions to the workload role separately.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+data "aws_caller_identity" "current" {}
+resource "aws_kms_key" "lab" {
+  description             = "Tier 1 KMS learning key"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "EnableAccountIAMDelegation"
+      Effect   = "Allow"
+      Principal = {
+        AWS = format("arn:aws:iam::%s:root", data.aws_caller_identity.current.account_id)
+      }
+      Action   = "kms:*"
+      Resource = "*"
+    }]
+  })
+  tags = {
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+resource "aws_kms_alias" "lab" {
+  name          = "alias/tier1-learning-key"
+  target_key_id = aws_kms_key.lab.key_id
+}
+output "key_arn" {
+  value = aws_kms_key.lab.arn
+}
+output "alias_name" {
+  value = aws_kms_alias.lab.name
+}
+~~~
+
+### Apply and verify
+
+~~~bash
+terraform init
+terraform fmt -check
+terraform validate
+terraform plan -out=tfplan
+terraform show tfplan
+terraform apply tfplan
+aws kms describe-key --key-id "$(terraform output -raw key_arn)"
+aws kms get-key-rotation-status --key-id "$(terraform output -raw key_arn)"
+~~~
+
+Attach a narrowly scoped IAM policy to a separate test role for Encrypt/Decrypt and verify that a role without permission is denied. Do not use the key for real data. This example has not been executed and its key policy is a learning baseline; production key policies should be reviewed against the service integration and organizational key-administration model.
+
+### Destroy
+Destroying the Terraform resource schedules key deletion with a waiting period. Do not confirm deletion until every dependent ciphertext, backup, snapshot and log is intentionally disposable. The deletion is not a normal reversible cleanup.
