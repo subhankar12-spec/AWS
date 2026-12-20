@@ -651,3 +651,100 @@ Use requests based on measured workload behavior, bin-packing, right-sized node 
 
 ### Validation and cleanup
 Verify API access, node readiness, CoreDNS, CNI and workload scheduling. Confirm the intended IAM principal is authorized and an unrelated principal is not. Delete test workloads and services first, then node groups, add-ons/access entries as appropriate, and finally the EKS cluster. Remove separately created VPC/NAT/endpoints only after checking dependencies.
+
+
+## 31. Terraform lab — managed EKS cluster using the community module
+
+This example uses the widely adopted terraform-aws-modules/eks module to demonstrate the size of the EKS dependency graph without reproducing every IAM and cluster resource manually. Module inputs and defaults evolve; verify the exact pinned release's README and input schema before use. This snippet has not been executed.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "cluster_name" {
+  type    = string
+  default = "tier1-eks-lab"
+}
+variable "cluster_version" {
+  type        = string
+  description = "A currently supported EKS Kubernetes version"
+}
+variable "vpc_id" {
+  type = string
+}
+variable "private_subnet_ids" {
+  type        = list(string)
+  description = "Private subnets in at least two AZs"
+}
+variable "admin_cidrs" {
+  type        = list(string)
+  description = "Trusted source CIDRs for public API endpoint access, if enabled"
+}
+module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "~> 20.0"
+
+  cluster_name    = var.cluster_name
+  cluster_version = var.cluster_version
+
+  vpc_id     = var.vpc_id
+  subnet_ids = var.private_subnet_ids
+
+  cluster_endpoint_private_access = true
+  cluster_endpoint_public_access  = true
+  cluster_endpoint_public_access_cidrs = var.admin_cidrs
+
+  enable_cluster_creator_admin_permissions = true
+
+  eks_managed_node_groups = {
+    general = {
+      name           = "general"
+      instance_types = ["t3.large"]
+      min_size       = 1
+      max_size       = 3
+      desired_size   = 2
+      capacity_type  = "ON_DEMAND"
+    }
+  }
+
+  tags = {
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+output "cluster_name" {
+  value = module.eks.cluster_name
+}
+output "cluster_endpoint" {
+  value = module.eks.cluster_endpoint
+}
+output "cluster_certificate_authority_data" {
+  value     = module.eks.cluster_certificate_authority_data
+  sensitive = true
+}
+~~~
+
+### Apply and verify
+
+Create the VPC and private subnets first. Confirm subnet tags and IP capacity required by EKS and load balancers. Pin a currently supported EKS version and check the selected instance type is available in both AZs. Run Terraform init, fmt, validate and plan; inspect all IAM roles, security groups, endpoint access and node-group capacity before apply.
+
+After apply, configure kubectl using the cluster name and Region. Verify API access, nodes, system pods, CNI, CoreDNS and kube-proxy. Then test a simple namespace/deployment and confirm pod networking. A successful Terraform apply does not prove the cluster's data plane is healthy.
+
+This example intentionally leaves add-ons, workload identity, EBS/EFS CSI, AWS Load Balancer Controller, autoscaling, logging and admission policy as separate steps. Add each with explicit version and IAM review. Do not use the public endpoint setting as a production default; private access is preferred where network access can be provided.
+
+### Cost and cleanup
+
+EKS control-plane, EC2, EBS, NAT, load balancer, public IPv4, logs and data transfer can incur charges. Delete test workloads and load balancers, then node groups and cluster, and finally lab network resources after confirming no dependency remains.
