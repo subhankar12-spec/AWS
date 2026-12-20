@@ -277,3 +277,166 @@ Manage IAM instance profiles, endpoint resources/security groups, session prefer
 - [Patch Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-patch.html)
 - [Systems Manager VPC endpoints](https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-create-vpc.html)
 
+
+
+---
+
+# Advanced engineering deep dive — fleet management, secure access and automation governance
+
+## 14. Systems Manager architecture and managed-node prerequisites
+
+Systems Manager is a collection of capabilities, not a single agent or remote-shell feature. Managed-node functionality depends on the SSM Agent, instance identity, IAM permissions, network reachability to required Systems Manager endpoints and service configuration. A machine appearing in EC2 does not mean it is a healthy Systems Manager managed node.
+
+For EC2, verify:
+- SSM Agent is installed and running.
+- The instance profile includes the required managed-node permissions or a reviewed least-privilege equivalent.
+- The instance can resolve and reach required regional Systems Manager endpoints.
+- Private subnets have NAT or the required interface endpoints.
+- Endpoint security groups allow traffic from the managed nodes.
+- Proxy and DNS settings do not break agent communication.
+- The instance OS and agent version are supported.
+
+Hybrid activations allow supported on-premises and non-EC2 machines to be managed, but activation credentials and registration lifecycle must be protected. Avoid treating a hybrid activation as a reusable shared secret.
+
+## 15. Session Manager as a controlled access plane
+
+Session Manager provides interactive access without requiring inbound SSH/RDP ports or distributing long-lived private keys. Access has two sides: the operator must be authorized to start/terminate sessions, and the managed node must have the role/agent/network configuration to establish the channel.
+
+Design controls:
+- Restrict StartSession to approved managed-node resources and tags.
+- Separate ordinary shell access from port forwarding and SSH-over-Session-Manager capabilities.
+- Configure session logging to CloudWatch Logs or S3 where required and validate the delivery path.
+- Restrict who can change session preferences and logging settings.
+- Use KMS encryption for session data where required.
+- Define session duration, idle timeout and operator identity attribution.
+- Monitor session starts, ends and document access.
+
+Port forwarding can expose databases and internal services through an operator's workstation. Treat it as privileged network access, not a harmless convenience. Restrict document permissions and log sessions where possible. Session logging capabilities differ for shell and port-forwarding sessions; understand what is and is not captured.
+
+## 16. Run Command and Automation documents
+
+Run Command executes a Systems Manager document against selected managed nodes. Automation documents orchestrate multi-step operational workflows and can call APIs, branch, wait, approve and remediate depending on document design.
+
+A safe document should:
+- Declare inputs and validate them.
+- Restrict target selection by account, Region and tags.
+- Be idempotent or detect whether the operation already occurred.
+- Set timeouts and concurrency/error thresholds.
+- Log output and failure reason.
+- Have explicit rollback or compensating action for risky changes.
+- Use a role with only the required permissions.
+- Be versioned and reviewed like application code.
+
+Avoid targeting every instance in an account by default. Use explicit environment and application tags, start with a canary subset and expand after verification. A document that runs a shell script is still production code and should undergo change review.
+
+## 17. State Manager and desired configuration
+
+State Manager maintains an association between managed nodes and a document/schedule so desired configuration can be applied repeatedly. It is useful for ensuring agents, settings and baseline packages remain configured.
+
+Understand association targets, schedules, compliance reporting, execution history and drift behavior. State Manager is not a full replacement for every configuration-management system. Avoid overlapping ownership where Ansible, image baking and State Manager continuously fight over the same files or packages.
+
+Define which tool owns each configuration domain. For example, image pipeline owns base OS packages, State Manager ensures a monitoring agent configuration, and application deployment system owns application release state.
+
+## 18. Patch Manager and patch compliance
+
+Patch Manager uses patch baselines, patch groups, maintenance windows and managed-node targeting. Patch compliance is not equivalent to application compatibility or successful service health.
+
+A production patch strategy should:
+1. Define approved patch baselines by OS and environment.
+2. Test patches in a representative non-production fleet.
+3. Use maintenance windows and controlled concurrency.
+4. Reboot when required under an explicit policy.
+5. Validate application health after patching.
+6. Capture compliance and failure reports.
+7. Provide rollback/rebuild strategy for failed updates.
+8. Track exceptions with owners and expiry.
+
+For immutable fleets, prefer building and rolling out a newly patched AMI rather than patching every long-lived instance in place. Patch Manager remains useful for managed systems and compliance visibility, but align it with the image lifecycle.
+
+## 19. Inventory, compliance and fleet visibility
+
+Inventory collects metadata about managed nodes and selected software/configuration. Compliance provides patch and association compliance views. Resource Data Sync can aggregate inventory/compliance data into a central S3 destination for organization-wide reporting.
+
+Do not assume inventory is real-time or complete. Validate agent health, inventory collection associations, supported data types and sync status. Use tags and account/Region boundaries to define fleet ownership. A node missing from inventory may be unregistered, offline, misconfigured or outside the collection scope.
+
+## 20. Parameter Store and secure configuration
+
+Systems Manager Parameter Store stores configuration values and supports SecureString encryption through KMS. It can be useful for hierarchical configuration and simple secret-like values, but compare its feature, rotation and lifecycle needs with Secrets Manager before selecting it for credentials requiring managed rotation.
+
+Use path conventions such as application/environment/component and grant access to the narrowest path. Avoid broad GetParametersByPath permissions that expose sibling application values. KMS key policy and IAM permissions both matter for SecureString decryption. Parameter names can appear in logs and audit events; do not put secrets in names.
+
+## 21. Maintenance Windows and Change Manager concepts
+
+Maintenance Windows schedule tasks against defined targets with registered tasks, schedules and concurrency/error controls. Use them for patching, restart, inventory or approved operational jobs. Confirm that target tags are accurate and that a maintenance window cannot unexpectedly include production nodes.
+
+Change governance should define approval, execution, verification and evidence. A scheduled task is not automatically an approved change. Use change records or an equivalent workflow for high-impact operations and ensure emergency changes are reviewed afterward.
+
+## 22. Automation security and blast-radius control
+
+Systems Manager automation can have broad impact because one document may target hundreds of nodes or accounts. Separate document authorship, execution permission and role assumption. Restrict who can create or update documents and who can execute them against production targets.
+
+Use:
+- Dedicated automation roles.
+- Approved document versions.
+- Tag-based target restrictions.
+- Rate controls and canary rollout.
+- Explicit Region/account scope.
+- CloudTrail audit and execution history.
+- Output redaction and log retention.
+- Break-glass and rollback procedures.
+
+## 23. Operational runbooks
+
+### Runbook — EC2 instance does not appear as a managed node
+1. Check SSM Agent service status and logs.
+2. Confirm instance profile attachment and role permissions.
+3. Verify instance identity/credentials are available.
+4. Test DNS and HTTPS reachability to regional SSM endpoints.
+5. Check NAT or interface endpoint configuration and endpoint SG.
+6. Check proxy and TLS inspection settings.
+7. Verify Region, account and supported OS/agent version.
+8. Re-register or repair agent only after preserving diagnostic logs.
+
+### Runbook — Session Manager fails to start
+1. Confirm the node is Online in Systems Manager.
+2. Confirm operator StartSession permission and resource scope.
+3. Check node role and agent version.
+4. Check endpoint connectivity and session channel endpoints.
+5. Check session preferences, KMS and logging destination permissions.
+6. Inspect CloudTrail and agent logs.
+7. Use approved break-glass access if the incident requires it; do not open SSH to the internet.
+
+### Runbook — patch association reports non-compliance
+1. Identify missing/failed patch and OS baseline.
+2. Check patch group and baseline association.
+3. Inspect maintenance window execution and concurrency.
+4. Check package manager, repository reachability and disk space.
+5. Determine whether reboot is pending.
+6. Validate application compatibility and service health.
+7. Record approved exception or remediate in a controlled wave.
+
+### Runbook — automation unexpectedly targets too many nodes
+1. Stop or cancel execution if safe and supported.
+2. Capture document version, parameters and resolved targets.
+3. Check target tags and account/Region scope.
+4. Review concurrency and error thresholds.
+5. Restore affected systems using the documented rollback.
+6. Correct document defaults and add target-preview/approval gates.
+7. Audit who changed or executed the document.
+
+## 24. Terraform and CLI lab acceptance criteria
+
+A complete lab launches a disposable private EC2 instance, attaches a scoped managed-node role, provides required endpoint/NAT connectivity, confirms managed-node registration, starts a Session Manager session, runs a harmless Run Command document and records output. Add a patch baseline/maintenance window exercise only after validating OS and cost implications.
+
+Terraform should model instance profile, IAM policy, endpoint security groups and endpoints where used, log destination, KMS permissions and instance configuration. Avoid broad managed policies in production without review. Verify the node is Online, Session Manager works without inbound SSH, commands execute and logs arrive. Destroy endpoints and compute after the lab to avoid ongoing charges.
+
+## 25. Senior-level design questions
+
+- Why can an EC2 instance be running but not appear in Systems Manager?
+- What IAM permissions are needed on the operator side versus the managed-node side?
+- How does Session Manager change the SSH exposure model?
+- What is the difference between Run Command, Automation and State Manager?
+- How would you patch a fleet with strict availability requirements?
+- How do you prevent a document from targeting every production node?
+- When is Parameter Store appropriate versus Secrets Manager?
+- How would you aggregate patch compliance across accounts?
