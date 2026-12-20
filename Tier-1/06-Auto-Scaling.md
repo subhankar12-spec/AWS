@@ -410,3 +410,31 @@ Terraform should separate launch-template versions from ASG configuration and av
 - Quotas, subnet IPs and AZ capacity are monitored.
 - Alarms detect inability to scale and repeated replacement.
 - Application readiness is distinct from process liveness.
+
+
+## 26. Guided AWS Console lab — observe a safe ASG scale-out
+
+**Objective:** Create a small disposable fleet and understand launch template, desired capacity, health checks and scaling activities. This exercise uses low capacity and should not be run in production.
+
+**Cost warning:** EC2 instances, EBS volumes, load balancers, NAT and public IPv4 can incur charges. Use a short lab window and terminate all resources afterward.
+
+### Console procedure
+1. Create or select a disposable VPC with subnets in two AZs. For a simple lab, use public subnets with tightly restricted inbound access; production fleets should normally use private subnets and controlled administration.
+2. Open **EC2 → Launch Templates → Create launch template**. Select an approved Amazon Linux AMI, a small eligible instance type, a dedicated instance role if needed, encrypted EBS storage, IMDSv2 required and a security group with no unnecessary inbound access.
+3. Open **EC2 → Auto Scaling Groups → Create Auto Scaling group**. Name it tier1-asg-lab, select the launch template and its version, and select subnets in at least two AZs.
+4. Set minimum capacity 1, desired capacity 1 and maximum capacity 2. For a short lab, keep the maximum low.
+5. Configure health checks. If no load balancer is used, use EC2 health checks and understand that this does not prove application readiness. If using an ALB, register the ASG with a target group and configure a meaningful readiness endpoint.
+6. Review scaling policies. Create a target-tracking policy only after confirming the metric and target make sense. Do not generate uncontrolled CPU load; use a bounded test.
+7. Inspect Activity and Instance management tabs. Observe launch, registration and health transitions.
+8. Change desired capacity from 1 to 2 and verify the second instance launches in an AZ selected by the group. Then return desired capacity to 1 and observe termination behavior.
+9. Inspect the launch template version and ASG configuration. Make a harmless launch-template change in a new version and review how an instance refresh would roll it out; do not start a refresh unless you have enough healthy capacity.
+
+### Validation
+- Verify min/desired/max values and subnet/AZ selection.
+- Verify the launched instance uses the expected AMI, instance profile, metadata options and encrypted EBS.
+- Verify ASG activity history and health state.
+- If attached to a load balancer, verify target health and connection draining.
+- Confirm scale-in does not terminate the only required capacity unexpectedly.
+
+### Cleanup
+Set desired capacity to zero, delete the ASG, delete the launch template, then remove load balancer and target group if created. Terminate remaining instances and remove security groups only after dependencies are gone.
