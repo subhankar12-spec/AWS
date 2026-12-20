@@ -270,3 +270,244 @@ Manage repositories, encryption, image scanning, tag mutability, lifecycle polic
 - [ECR repository policies](https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-policies.html)
 - [ECR authentication](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html)
 
+
+
+---
+
+# Advanced engineering deep dive — registry security, image supply chain and delivery
+
+## 14. Registry architecture and repository design
+
+Amazon ECR stores container images as repositories containing image manifests and layers. A tag is a human-readable reference; a digest identifies immutable content. Production deployment systems should record and deploy image digests rather than rely only on mutable tags such as latest or production.
+
+Separate repositories by application, trust boundary, lifecycle and ownership. Repository sprawl creates policy and lifecycle overhead; overly broad shared repositories make access control, cleanup and incident response difficult. Define naming, ownership, environment and retention conventions before teams begin publishing images.
+
+Understand the difference between private ECR and public ECR. Private ECR authorization includes IAM and repository policies. Cross-account pulls require explicit authorization on the consuming side and repository side as appropriate. Image pulls from ECS, EKS and EC2 have different credential paths; identify whether the node/agent or application principal performs the registry request.
+
+## 15. Authentication and authorization
+
+Docker login to private ECR commonly uses an authorization token obtained through the AWS CLI. The token is time-limited and scoped by the caller's AWS permissions. Never store a static ECR password in a CI variable when the pipeline can obtain temporary AWS credentials through a role.
+
+For private repository access, distinguish:
+- Repository-level actions such as image upload, download and repository inspection.
+- Registry authentication action required to obtain an authorization token.
+- Repository policy grants for cross-account access.
+- IAM role permissions of the build or runtime principal.
+- Network reachability to the ECR API and Docker registry endpoints.
+
+A common private-subnet design uses interface endpoints for ECR API and Docker registry traffic plus an S3 gateway endpoint for image layer data. Validate endpoint DNS, security groups, endpoint policies and route-table associations. A repository policy cannot fix a missing network path.
+
+## 16. Image build quality and reproducibility
+
+A production image pipeline should:
+1. Start from an approved minimal base image.
+2. Pin base image versions or digests.
+3. Install only required packages.
+4. Use multi-stage builds to keep build tools out of runtime layers.
+5. Run as a non-root user where feasible.
+6. Avoid embedding credentials, private keys or build tokens.
+7. Generate SBOM and provenance where the toolchain supports it.
+8. Scan dependencies and image layers.
+9. Test runtime behavior and health checks.
+10. Push immutable content and record the digest.
+
+Docker build context is a supply-chain boundary. Exclude secrets, local state, Terraform files and unnecessary source using .dockerignore. BuildKit secret mounts should be used for build-time credentials rather than ARG or ENV values that may persist in image metadata or layers.
+
+A multi-stage build reduces runtime image size and attack surface. It does not automatically make an image secure; base-image maintenance, package provenance, runtime privileges and application dependencies still matter.
+
+## 17. Tags, digests and immutability
+
+Tags are mutable unless repository settings enforce immutability. A pipeline that pushes the same tag repeatedly can silently change what a deployment retrieves. Prefer immutable version tags and record the digest in deployment manifests and release metadata.
+
+A robust release record includes source commit, build workflow identity, base image digest, image digest, scan result, SBOM reference, build timestamp and deployment environment. Promote the same digest across environments rather than rebuilding separately for each environment, unless environment-specific content is explicitly part of the design.
+
+If tag immutability is enabled, define how release correction works: publish a new version tag rather than attempting to overwrite the old one. Understand exclusions and mutability configuration before relying on it as a control.
+
+## 18. Scanning, signing and supply-chain controls
+
+ECR image scanning can identify known vulnerabilities in operating-system packages and supported language ecosystems depending on scanning mode and configuration. A scan result is time-sensitive because vulnerability databases change. Define whether scanning occurs on push, continuously or through a separate pipeline, and establish severity thresholds and exception ownership.
+
+A mature image supply chain also considers:
+- SBOM generation and retention.
+- Signature verification and trusted publisher identity.
+- Provenance attestation and build isolation.
+- Dependency pinning and lockfiles.
+- Base-image patch cadence.
+- Admission controls in the deployment platform.
+- Vulnerability exception expiry and remediation SLAs.
+
+Scanning is not proof that an image is safe. It cannot detect every malicious behavior or application logic flaw. Combine scanning with source review, build isolation, signing, provenance and runtime controls.
+
+## 19. Lifecycle policies and storage cost
+
+ECR lifecycle policies expire images based on rule priority, tag status, age or count. Rules must preserve images required for rollback, compliance, disaster recovery and currently deployed workloads. A lifecycle policy that deletes all but the newest few images can remove a version still running in a slow-moving production environment.
+
+Before applying lifecycle rules:
+1. Inventory repositories and tag conventions.
+2. Identify deployed digests and rollback candidates.
+3. Decide retention by environment and release type.
+4. Test policy preview.
+5. Apply in a non-production repository.
+6. Monitor image deletion and storage usage.
+7. Keep critical release artifacts in a controlled retention path.
+
+Storage costs depend on stored image layers, duplication/deduplication behavior, transfer and scanning features. Clean old images deliberately but do not use a broad cleanup rule without knowing deployment references.
+
+## 20. Replication and cross-Region strategy
+
+ECR replication can copy repositories/images to other Regions or accounts according to configured rules. Replication supports distribution but does not automatically define deployment promotion, access policy, scan acceptance or rollback. Validate destination repository permissions, encryption, lifecycle and replication status.
+
+For multi-Region delivery, decide whether build occurs once and replicates, or whether each Region builds independently. Building once and promoting by digest improves artifact identity. Replication reduces the dependency on a single Region during deployment but must be tested before a regional incident.
+
+## 21. Runtime image-pull troubleshooting
+
+### EKS ImagePullBackOff or ErrImagePull
+1. Confirm the image URI, account, Region, repository and tag/digest.
+2. Determine whether the image exists in the target registry.
+3. Check node role or Fargate execution role permissions for ECR pull.
+4. Check repository policy for cross-account access.
+5. Check private subnet access to ECR API, registry and S3 layer endpoints.
+6. Check DNS and endpoint security groups.
+7. Inspect pod events and node logs for the actual registry error.
+8. Verify architecture compatibility and manifest platform.
+
+### ECS task cannot pull an image
+1. Distinguish task execution role from task role.
+2. Verify execution role ECR permissions.
+3. Check task networking and endpoint/NAT path.
+4. Check repository policy and image URI.
+5. Check whether the image is in a different Region/account.
+6. Inspect ECS stopped-task reason and service events.
+
+### CI push denied
+1. Confirm the role identity in the runner.
+2. Confirm registry authentication action permission.
+3. Confirm repository upload actions and exact repository ARN.
+4. Check repository policy and organization controls.
+5. Confirm target account and Region.
+6. Check whether tag immutability rejects an overwrite.
+7. Ensure the build is not using stale Docker credentials.
+
+## 22. Terraform and CLI lab acceptance criteria
+
+A complete lab should create an ECR repository with explicit encryption, image scanning configuration, tag mutability policy, lifecycle policy and repository policy. Build and push a sample multi-stage image using temporary credentials. Demonstrate immutable tagging, digest retrieval, scan inspection and lifecycle preview. For private networking, include endpoint design as a separate optional costed lab.
+
+Terraform should use explicit repository settings and policy documents, avoid wildcard principals, and retain rollback artifacts. Validate provider schema and lifecycle-policy JSON. After apply, verify repository attributes through CLI, push an image and confirm its digest. Cleanup should delete images before repository deletion only in a disposable lab.
+
+## 23. Senior-level design questions
+
+- Why should deployment manifests reference an image digest rather than only a tag?
+- How does ECR authorization differ between an ECS task role and execution role?
+- Why might an EKS node fail to pull an image even when IAM permissions are correct?
+- How would you promote one artifact through dev, QA and production without rebuilding?
+- What should an image supply-chain attestation contain?
+- How do lifecycle policies accidentally break rollback?
+- How do you design cross-account and cross-Region registry access?
+- What are the limits of container vulnerability scanning?
+
+
+## 24. Guided AWS Console lab — create a private ECR repository
+
+**Objective:** Configure repository-level controls and verify the image artifact lifecycle.
+
+**Cost warning:** Image storage, scanning, replication and data transfer may incur charges. Keep the image small and delete it after the exercise.
+
+### Console procedure
+1. Open **Amazon ECR → Private registry → Repositories → Create repository**.
+2. Set repository name tier1-lab/app. Choose private visibility. Select AES-256 encryption for the simplest lab, or a dedicated customer-managed KMS key if explicitly testing key permissions.
+3. Enable image scanning configuration appropriate to the account's current ECR scanning mode. Review whether scanning is scan-on-push or continuous and what findings are produced.
+4. Configure tag immutability for release tags. Review any exclusion behavior if the console exposes it.
+5. Create the repository and inspect its permissions and lifecycle policy tabs.
+6. Add a lifecycle policy only after reviewing a preview. For the lab, retain a small number of tagged release images and expire untagged images after a defined age; do not apply a policy that could remove deployed production digests.
+7. Authenticate Docker using the AWS CLI from a trusted local environment, build a minimal sample image and push a unique immutable tag.
+8. Inspect image details and record the digest. Compare tag and digest behavior by pushing a second tag for the same image digest.
+
+### Validation
+- Confirm repository is private and encrypted.
+- Confirm tag immutability settings.
+- Confirm the pushed image digest and scan status.
+- Confirm repository policy does not grant unintended cross-account or public access.
+- Test a pull using an intended read role and a denied role.
+
+### Cleanup
+Delete test images, then delete the repository. Remove any temporary credentials from the local Docker credential store and ensure no access keys were created for the exercise.
+
+
+## 25. Terraform lab — private ECR repository with immutable tags
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "repository_name" {
+  type    = string
+  default = "tier1-lab/application"
+}
+resource "aws_ecr_repository" "application" {
+  name                 = var.repository_name
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+  tags = {
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+resource "aws_ecr_lifecycle_policy" "application" {
+  repository = aws_ecr_repository.application.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Expire old untagged lab images"
+      selection = {
+        tagStatus   = "untagged"
+        countType   = "sinceImagePushed"
+        countUnit   = "days"
+        countNumber = 14
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+output "repository_url" {
+  value = aws_ecr_repository.application.repository_url
+}
+output "repository_arn" {
+  value = aws_ecr_repository.application.arn
+}
+~~~
+
+### Apply and verify
+
+~~~bash
+terraform init
+terraform fmt -check
+terraform validate
+terraform plan -out=tfplan
+terraform show tfplan
+terraform apply tfplan
+aws ecr describe-repositories --repository-names tier1-lab/application
+aws ecr get-login-password --region us-east-1
+~~~
+
+Authenticate Docker using the password through a pipe rather than printing/storing it. Build and push a harmless sample image with a unique tag, then inspect the digest and scan findings. This lab's lifecycle policy is intentionally limited to untagged images; review the policy preview and preserve deployed digests before broadening it.
+
+### Destroy
+Delete test images from the repository before running terraform destroy. Confirm no deployment or other account relies on the repository.

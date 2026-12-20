@@ -270,3 +270,270 @@ Manage trails, event selectors, organization trail configuration where supported
 - [Log file integrity validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html)
 - [CloudTrail Lake](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-lake.html)
 
+
+
+---
+
+# Advanced engineering deep dive — audit architecture, event semantics and investigation
+
+## 14. CloudTrail event model
+
+CloudTrail records AWS API activity as events. It is an audit trail of control-plane and selected data-plane activity, not a packet capture, application log or complete record of every action occurring inside an operating system.
+
+Understand event categories:
+- Management events: control-plane operations such as creating, modifying or deleting AWS resources and reading configuration.
+- Data events: high-volume resource operations such as S3 object access or Lambda invocation, depending on supported services and selectors.
+- Network activity events: supported network-related API activity where configured.
+- Insights events: unusual API activity patterns detected by CloudTrail Insights when enabled and supported.
+
+Read events versus write events are useful selector concepts for management-event cost and scope. Data events can generate large volumes and should be scoped deliberately.
+
+## 15. Trails, event history and event data stores
+
+Event history provides recent management-event visibility for an account and Region. A trail delivers events to destinations such as S3 and optionally CloudWatch Logs. Organization trails provide centralized collection across member accounts. CloudTrail Lake event data stores support querying and retention of selected event types.
+
+These mechanisms serve different purposes:
+- Event history is convenient for recent investigation.
+- A trail provides durable log delivery to an S3 destination under customer governance.
+- Organization trails centralize collection and reduce configuration drift.
+- CloudTrail Lake supports query and analysis workflows with its own retention and pricing model.
+
+Do not confuse a trail with an event data store. Select based on retention, query, compliance, operational and cost requirements.
+
+## 16. Organization-wide audit architecture
+
+A robust multi-account design centralizes audit events in a dedicated log-archive/security account. Restrict write and delete access to the destination bucket, use organization trail configuration, enable log file validation where required, and monitor delivery failures.
+
+Security properties:
+- Workload accounts should not be able to delete central audit records.
+- Bucket policy should permit only required CloudTrail delivery principals and administrators.
+- KMS key policy must permit service delivery and approved readers.
+- Retention and lifecycle should meet legal and incident-response needs.
+- Access to query logs should be separated from permission to modify logging.
+- Changes to trail configuration and destination policy should themselves be monitored.
+
+A trail configured in one account is not sufficient evidence that every account and Region is covered. Validate organization coverage, opt-in Regions, excluded event types and data-event selectors.
+
+## 17. Event integrity and delivery
+
+CloudTrail log file validation can provide digest files that support integrity verification of delivered log files. Enable and verify the feature according to the audit requirement. Integrity validation helps detect alteration or deletion after delivery; it does not prove that all possible activity was captured if selectors or trail coverage were incomplete.
+
+Delivery to S3 and CloudWatch Logs is asynchronous. Do not assume an API call will appear instantly. During an incident, account for event delivery delay and correlate event time with ingestion time where available.
+
+## 18. Event anatomy and investigation
+
+Important fields commonly include eventTime, eventSource, eventName, awsRegion, sourceIPAddress, userAgent, userIdentity, requestParameters, responseElements, errorCode, errorMessage, recipientAccountId and requestID. Field availability varies by event and service.
+
+For assumed roles, inspect session issuer, principal ID, session name and source identity where present. A role ARN alone may not identify the human or workload that initiated the session. Good session naming and source identity improve attribution.
+
+Investigation workflow:
+1. Define the incident time window in UTC.
+2. Identify affected account, Region and resource.
+3. Search by event source/name and resource identifiers.
+4. Identify the principal and session chain.
+5. Inspect request parameters and response/error fields.
+6. Correlate with IAM changes, deployment events, application logs and network evidence.
+7. Preserve original log objects and query context.
+8. Build a timeline with confidence levels and gaps.
+9. Document whether the event was successful, denied or incomplete.
+10. Avoid claiming absence of activity unless trail coverage and selectors are verified.
+
+## 19. Management events versus data events
+
+Management events record resource configuration and control-plane operations. Data events record selected operations on data-plane resources and can be high-volume. For example, creating a bucket and reading an object are different event categories.
+
+A common audit gap is enabling management events but not data events for sensitive S3 buckets or Lambda functions. Another mistake is enabling all data events indiscriminately and creating unnecessary cost and noise.
+
+Define data-event selectors by resource type, ARN, prefix and event type where supported. Test that the intended events appear and that unrelated high-volume resources are excluded.
+
+## 20. CloudTrail with EventBridge and response automation
+
+CloudTrail events can be routed through EventBridge for near-real-time detection and automation. Examples include changes to security groups, disabling audit logging, modifying KMS key policies or creating public access paths.
+
+Automated response must be carefully scoped. A rule that automatically reverts every security-group change can break legitimate deployments. Prefer a detection, enrichment and approval workflow for high-impact changes unless the response is deterministic and safe.
+
+EventBridge delivery is not a substitute for durable audit retention. Keep the authoritative trail in a protected destination and use event-driven automation as a response layer.
+
+## 21. CloudTrail cost and data governance
+
+Cost depends on management-event delivery choices, data-event volume, Insights, Lake ingestion/retention/query and destination storage/requests. Data-event selectors should be based on risk and data classification. Retention should match compliance and incident response requirements.
+
+CloudTrail logs may contain sensitive request metadata. Restrict access, encrypt storage, prevent public exposure and apply lifecycle retention. Avoid placing secrets in resource names or API request parameters because audit records may retain those values.
+
+## 22. Operational runbooks
+
+### Runbook — no event appears in CloudTrail
+1. Confirm account and Region.
+2. Determine whether the action is a supported management or data event.
+3. Check trail status and event selectors.
+4. Check organization trail coverage and Region configuration.
+5. Check delivery destination permissions and KMS key policy.
+6. Account for delivery delay.
+7. Verify with a controlled test event.
+8. Document any coverage gap and remediate selector/configuration.
+
+### Runbook — audit delivery stops
+1. Inspect trail status and latest delivery error.
+2. Check S3 bucket policy and CloudTrail service principal permissions.
+3. Check KMS key state and policy.
+4. Check organization trail and delegated administrator configuration.
+5. Check CloudWatch Logs role permissions if that destination is used.
+6. Restore delivery and verify new objects arrive.
+7. Preserve the gap interval and determine whether another source captured the activity.
+
+### Runbook — investigate suspicious role assumption
+1. Search AssumeRole/AssumeRoleWithWebIdentity events.
+2. Identify source principal, source IP, user agent and target role.
+3. Inspect session name, source identity and session tags.
+4. Find subsequent API events by assumed-role principal/session.
+5. Review trust policy and identity policy changes around the event.
+6. Preserve event records and correlate with source-control/identity-provider logs.
+7. Revoke access or rotate trust as directed by incident response.
+8. Assess actions taken by the session, not only the assumption event.
+
+## 23. Terraform and CLI lab acceptance criteria
+
+A meaningful lab configures a trail to a protected S3 bucket, enables multi-Region management events, log file validation and a deliberate set of data-event selectors. Add a CloudWatch Logs integration or EventBridge rule for one high-risk configuration change. Demonstrate a test event, verify S3 delivery and query the event fields.
+
+Terraform should manage trail, S3 bucket policy, encryption, logging, retention/lifecycle, KMS policy and CloudWatch/EventBridge integration as separate resources. Validate service delivery permissions and avoid broad bucket access. Verify trail status, object delivery and event content after apply. A created trail without observed delivery is not a completed lab.
+
+## 24. Senior-level design questions
+
+- What is the difference between CloudTrail event history, a trail and CloudTrail Lake?
+- Why can a management-event-only trail miss an S3 object read?
+- How do you build an organization-wide tamper-resistant audit architecture?
+- How do you attribute activity performed through several role assumptions?
+- What does log file validation prove and what does it not prove?
+- How would you respond if an attacker disabled or modified CloudTrail?
+- Why should data-event selectors be scoped?
+- How do you distinguish API event time from log delivery time?
+
+
+## 25. Guided AWS Console lab — configure and verify a multi-Region trail
+
+**Objective:** Create a trail that records management events and delivers log files to a protected S3 bucket.
+
+### Console procedure
+1. Create a dedicated S3 bucket in a selected log-archive account or a disposable lab account. Keep Block Public Access enabled, enable bucket versioning if required by the retention design, and define a lifecycle/retention policy.
+2. Open **CloudTrail → Trails → Create trail**. Name it tier1-lab-trail and select the S3 destination bucket.
+3. Enable multi-Region trail coverage. Enable management events and include read and write events for the lab. Understand that data events are configured separately and can be high volume.
+4. Enable log file validation if required for the exercise. Configure CloudWatch Logs integration only if you have created the required log group and role permissions.
+5. Review data-event selectors. For the lab, scope S3 data events to a dedicated test bucket/prefix rather than all buckets in an account.
+6. Create the trail and verify its status. Perform a harmless API operation such as describing a resource or uploading a test object to the selected bucket.
+7. Open **CloudTrail → Event history** and locate the management event. Inspect event source, name, Region, identity and request ID.
+8. Inspect the S3 destination for delivered log objects after allowing for delivery delay. Verify that the bucket policy permits CloudTrail delivery and does not permit public access.
+
+### Validation and cleanup
+Confirm the trail covers the intended Region scope, management event selectors are correct, the test event appears in Event history and log files arrive in S3. Delete the trail and lab bucket only after preserving any evidence you want to retain.
+
+
+## 26. Terraform lab — protected S3 destination and multi-Region trail
+
+This example creates a dedicated S3 bucket, a bucket policy permitting CloudTrail delivery for the current account, and a multi-Region management-event trail. It is a learning baseline; organization-wide trails and central log archive accounts require cross-account bucket and KMS policy design.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "bucket_name" {
+  type        = string
+  description = "Globally unique audit bucket name"
+}
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+resource "aws_s3_bucket" "audit" {
+  bucket = var.bucket_name
+}
+resource "aws_s3_bucket_public_access_block" "audit" {
+  bucket                  = aws_s3_bucket.audit.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+resource "aws_s3_bucket_versioning" "audit" {
+  bucket = aws_s3_bucket.audit.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+resource "aws_s3_bucket_server_side_encryption_configuration" "audit" {
+  bucket = aws_s3_bucket.audit.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+resource "aws_s3_bucket_policy" "audit" {
+  bucket = aws_s3_bucket.audit.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AWSCloudTrailAclCheck"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:GetBucketAcl"
+        Resource  = aws_s3_bucket.audit.arn
+        Condition = {
+          StringEquals = {
+            "aws:SourceArn" = format("arn:%s:cloudtrail:%s:%s:trail/tier1-audit-lab", data.aws_partition.current.partition, var.region, data.aws_caller_identity.current.account_id)
+          }
+        }
+      },
+      {
+        Sid       = "AWSCloudTrailWrite"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = format("%s/AWSLogs/%s/*", aws_s3_bucket.audit.arn, data.aws_caller_identity.current.account_id)
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl" = "bucket-owner-full-control"
+            "aws:SourceArn" = format("arn:%s:cloudtrail:%s:%s:trail/tier1-audit-lab", data.aws_partition.current.partition, var.region, data.aws_caller_identity.current.account_id)
+          }
+        }
+      }
+    ]
+  })
+}
+resource "aws_cloudtrail" "audit" {
+  name                          = "tier1-audit-lab"
+  s3_bucket_name                = aws_s3_bucket.audit.id
+  is_multi_region_trail         = true
+  enable_log_file_validation    = true
+  include_global_service_events = true
+  event_selector {
+    read_write_type           = "All"
+    include_management_events = true
+  }
+  depends_on = [aws_s3_bucket_policy.audit]
+}
+output "trail_arn" {
+  value = aws_cloudtrail.audit.arn
+}
+output "audit_bucket" {
+  value = aws_s3_bucket.audit.id
+}
+~~~
+
+### Apply and verify
+
+Run init, fmt, validate and plan. Review the bucket policy's SourceArn, account path and CloudTrail delivery principal. Apply in a disposable account, then use CloudTrail Event history and inspect the S3 bucket after allowing for delivery delay. This lab records management events; it does not enable S3 object-level data events. Data events must be added deliberately and scoped to the required resources.
+
+### Cleanup
+Destroy the trail first, then the bucket policy and bucket. Versioning means log objects and versions may need explicit deletion before bucket destruction. Do not use this lab bucket as the organization's only audit archive.

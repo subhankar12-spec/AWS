@@ -276,3 +276,260 @@ Manage launch template, ASG, target-group attachments, scaling policies, CloudWa
 - [Instance refresh](https://docs.aws.amazon.com/autoscaling/ec2/userguide/asg-instance-refresh.html)
 - [Lifecycle hooks](https://docs.aws.amazon.com/autoscaling/ec2/userguide/lifecycle-hooks.html)
 
+
+
+---
+
+# Advanced engineering deep dive — capacity control, lifecycle and fleet resilience
+
+## 14. Auto Scaling Group is a control loop, not merely a count of instances
+
+An Auto Scaling Group (ASG) maintains a fleet against desired capacity while responding to health, scaling policies and lifecycle events. It depends on a launch template, subnet/AZ selection, capacity availability, health-check configuration, scaling policy and termination behavior. A healthy desired-capacity number does not prove the application has enough usable capacity.
+
+Distinguish desired capacity, minimum and maximum capacity, in-service capacity, healthy capacity, warm capacity and application-serving capacity. These values can diverge during deployments, warm-up, lifecycle hooks, health-check grace periods and AZ impairment.
+
+## 15. Scaling policy selection
+
+**Target tracking** adjusts capacity to maintain a metric near a target. It is often suitable for metrics that scale proportionally with demand, such as average CPU or ALB requests per target. The metric must represent load per unit of capacity; a raw total request count can mislead the controller.
+
+**Step scaling** applies different capacity adjustments based on alarm breach magnitude. It is useful for known nonlinear workloads, but thresholds and cooldown/warm-up behavior require tuning.
+
+**Simple scaling** uses one adjustment and cooldown behavior. It is less flexible than target tracking or step scaling.
+
+**Scheduled scaling** is useful for known recurring demand. **Predictive scaling** uses historical patterns to forecast capacity, but forecast errors and workload changes still require reactive scaling.
+
+Scaling is not instantaneous. Instance launch, bootstrap, target registration and application warm-up create capacity lag. If demand rises faster than capacity can start, use queue buffering, admission control, pre-scaling or faster-starting compute.
+
+## 16. Metric design and scaling stability
+
+A good scaling metric changes predictably with capacity. CPU works for CPU-bound services but may be poor for I/O-bound or queue-driven systems. Request count per target, queue backlog per worker and custom business metrics may better represent demand.
+
+Avoid oscillation by understanding metric period, alarm evaluation, instance warm-up, cooldown, scale-in protection and time-to-capacity. Scale-in should be more conservative than scale-out when work cannot be safely interrupted.
+
+For queue workers, backlog per instance is often more useful than queue depth alone. Include message age and processing duration to detect growing latency backlog.
+
+## 17. Health checks and replacement semantics
+
+ASG health can include EC2 status checks and load balancer health checks. EC2 checks detect platform/instance failures; load balancer checks reflect application target health. Choosing the wrong signal can cause slow replacement or destructive replacement loops.
+
+Set health-check grace period based on measured boot and application readiness. Too short causes replacement loops; too long leaves broken instances in the fleet. A target may be unhealthy due to application startup, dependency failure, wrong health path, SG rules, registration race or deployment defect. Replacing instances repeatedly will not fix a bad AMI or broken dependency and can amplify an outage.
+
+## 18. Lifecycle hooks and graceful termination
+
+Lifecycle hooks pause instances during launch or termination transitions so automation can prepare or clean up. Use them for configuration registration, draining, checkpointing or deregistration, with bounded heartbeats and a clear timeout action.
+
+Termination workflow:
+1. Stop new work from being assigned.
+2. Drain load balancer connections or queue leases.
+3. Finish or checkpoint in-flight jobs.
+4. Flush logs and metrics.
+5. Release external registrations/leases.
+6. Complete the lifecycle action before timeout.
+
+Never make termination hooks depend on an unbounded external system. Define what happens when the hook handler fails. For queue consumers, coordinate visibility timeout, message acknowledgement and duplicate processing behavior with instance termination.
+
+## 19. Instance refresh and deployment safety
+
+Instance refresh updates instances to a new launch-template configuration. Configure minimum healthy percentage, maximum healthy percentage, warm-up, checkpoints and alarm-based rollback according to availability requirements. Validate the new AMI and bootstrap before fleet rollout.
+
+A deployment strategy should answer how many old and new instances coexist, how application compatibility is maintained, how readiness is measured, what alarms stop/rollback rollout, how long-lived connections drain, how stateful workers checkpoint and which template version is the rollback target.
+
+Do not confuse instance refresh with blue/green deployment. Blue/green requires separate capacity and traffic shifting but offers a clearer rollback boundary at higher temporary cost.
+
+## 20. Mixed instances, Spot and capacity resilience
+
+Mixed instances policies diversify instance types and purchase options. Diversification improves capacity availability and may reduce cost, but all selected types must satisfy application compatibility and resource needs. Spot fleets should use an appropriate allocation strategy, diversified types/AZs and interruption-safe work units.
+
+Spot capacity can be interrupted. Workers should checkpoint, use idempotent work units and tolerate duplicate processing. Keep sufficient On-Demand baseline for critical availability where appropriate. Capacity Rebalancing can launch replacement capacity in response to interruption risk, but max capacity, quotas and deployment surge must be understood.
+
+Savings Plans and Reserved Instances are pricing commitments, not guarantees of AZ launch capacity. Capacity Reservations address capacity for defined attributes and scope.
+
+## 21. Warm pools and scale-from-zero
+
+Warm pools reduce launch latency by keeping instances prepared, but add cost and lifecycle complexity. Decide which initialization steps run before entering the pool and which run when activated. Refresh credentials, certificates and ephemeral state before serving traffic.
+
+Scale-from-zero saves idle capacity but increases cold-start latency and may fail under sudden bursts if quotas or dependencies are unavailable. Use only when the latency and queueing contract tolerates startup delay.
+
+## 22. Observability and runbooks
+
+Monitor desired, in-service, pending, terminating and healthy capacity; scaling activities; launch failures; lifecycle hook timeouts; instance refresh progress; target health; capacity errors; and application saturation. Alert on inability to scale, not only high CPU.
+
+### Runbook — ASG cannot scale out
+1. Inspect scaling activities and exact failure reason.
+2. Check max capacity and scaling alarm state.
+3. Check EC2 quotas and AZ capacity.
+4. Check subnet free IPs and launch template validity.
+5. Check AMI, KMS, IAM instance profile and security configuration.
+6. Check lifecycle hook timeouts and bootstrap failures.
+7. Determine whether capacity launched but failed target health.
+8. Use approved alternate types/AZs or temporary capacity strategy and record the root cause.
+
+### Runbook — fleet repeatedly replaces instances
+1. Inspect ASG and target health reasons.
+2. Compare boot logs and cloud-init output.
+3. Check grace period and application readiness endpoint.
+4. Check recent AMI, user data and launch-template changes.
+5. Check dependency outages that may make every new instance unhealthy.
+6. Suspend only the relevant process under approved incident procedure if replacement worsens the outage; preserve evidence and restore the control loop safely.
+
+### Runbook — deployment refresh stalls
+1. Inspect refresh status and checkpoints.
+2. Check healthy percentages and available capacity.
+3. Check target health, lifecycle hooks and warm-up.
+4. Inspect alarms used for rollback.
+5. Verify launch-template version and AMI permissions.
+6. Roll back to the last known-good version if readiness criteria fail.
+
+## 23. Terraform lab acceptance criteria
+
+A meaningful ASG lab creates a launch template, IAM instance profile, private subnets in multiple AZs, target group and load balancer, ASG with explicit min/desired/max capacity, health checks, target-tracking policy, CloudWatch alarms and tags. Demonstrate scale-out under controlled load and scale-in after demand falls. Include cleanup and cost warnings for load balancers, NAT and running instances.
+
+Terraform should separate launch-template versions from ASG configuration and avoid forcing replacement without a rollout plan. Configure instance refresh deliberately, expose capacity variables and verify scaling activities, target health and instance role identity. Do not claim scaling is validated merely because terraform apply succeeded.
+
+## 24. Senior-level design questions
+
+- Why is CPU not always a good scaling metric?
+- How would you autoscale a queue worker fleet with variable processing times?
+- How do warm-up and health-check grace period differ?
+- How do you prevent a bad AMI from causing a replacement storm?
+- What is the trade-off between scale-from-zero and baseline capacity?
+- How do Spot interruption, capacity rebalancing and mixed instances work together?
+- How do you safely deploy a new launch template across a multi-AZ fleet?
+- What happens if scale-out is requested during subnet IP exhaustion?
+
+## 25. Production ASG readiness checklist
+
+- Capacity bounds and AZ distribution are intentional.
+- Scaling metric reflects demand per unit of capacity.
+- Warm-up and health-check grace periods are measured.
+- Launch template is versioned and reviewed.
+- Instance refresh has health gates and rollback criteria.
+- Lifecycle hooks have bounded timeouts and failure behavior.
+- Scale-in drains requests and checkpoints work.
+- Spot use is interruption-safe and diversified.
+- Quotas, subnet IPs and AZ capacity are monitored.
+- Alarms detect inability to scale and repeated replacement.
+- Application readiness is distinct from process liveness.
+
+
+## 26. Guided AWS Console lab — observe a safe ASG scale-out
+
+**Objective:** Create a small disposable fleet and understand launch template, desired capacity, health checks and scaling activities. This exercise uses low capacity and should not be run in production.
+
+**Cost warning:** EC2 instances, EBS volumes, load balancers, NAT and public IPv4 can incur charges. Use a short lab window and terminate all resources afterward.
+
+### Console procedure
+1. Create or select a disposable VPC with subnets in two AZs. For a simple lab, use public subnets with tightly restricted inbound access; production fleets should normally use private subnets and controlled administration.
+2. Open **EC2 → Launch Templates → Create launch template**. Select an approved Amazon Linux AMI, a small eligible instance type, a dedicated instance role if needed, encrypted EBS storage, IMDSv2 required and a security group with no unnecessary inbound access.
+3. Open **EC2 → Auto Scaling Groups → Create Auto Scaling group**. Name it tier1-asg-lab, select the launch template and its version, and select subnets in at least two AZs.
+4. Set minimum capacity 1, desired capacity 1 and maximum capacity 2. For a short lab, keep the maximum low.
+5. Configure health checks. If no load balancer is used, use EC2 health checks and understand that this does not prove application readiness. If using an ALB, register the ASG with a target group and configure a meaningful readiness endpoint.
+6. Review scaling policies. Create a target-tracking policy only after confirming the metric and target make sense. Do not generate uncontrolled CPU load; use a bounded test.
+7. Inspect Activity and Instance management tabs. Observe launch, registration and health transitions.
+8. Change desired capacity from 1 to 2 and verify the second instance launches in an AZ selected by the group. Then return desired capacity to 1 and observe termination behavior.
+9. Inspect the launch template version and ASG configuration. Make a harmless launch-template change in a new version and review how an instance refresh would roll it out; do not start a refresh unless you have enough healthy capacity.
+
+### Validation
+- Verify min/desired/max values and subnet/AZ selection.
+- Verify the launched instance uses the expected AMI, instance profile, metadata options and encrypted EBS.
+- Verify ASG activity history and health state.
+- If attached to a load balancer, verify target health and connection draining.
+- Confirm scale-in does not terminate the only required capacity unexpectedly.
+
+### Cleanup
+Set desired capacity to zero, delete the ASG, delete the launch template, then remove load balancer and target group if created. Terminate remaining instances and remove security groups only after dependencies are gone.
+
+
+## 27. Terraform lab — launch template, multi-AZ ASG and target tracking
+
+This example accepts an existing AMI, instance profile, security group and subnet IDs. It creates a small fleet and a target-tracking policy on average CPU. CPU is only a teaching metric; select a workload-appropriate metric in production.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "ami_id" {
+  type = string
+}
+variable "subnet_ids" {
+  type = list(string)
+}
+variable "instance_profile_name" {
+  type = string
+}
+variable "security_group_id" {
+  type = string
+}
+resource "aws_launch_template" "fleet" {
+  name_prefix   = "tier1-asg-lab-"
+  image_id      = var.ami_id
+  instance_type = "t3.micro"
+  iam_instance_profile {
+    name = var.instance_profile_name
+  }
+  vpc_security_group_ids = [var.security_group_id]
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+  }
+  block_device_mappings {
+    device_name = "/dev/xvda"
+    ebs {
+      volume_type           = "gp3"
+      volume_size           = 10
+      encrypted             = true
+      delete_on_termination = true
+    }
+  }
+}
+resource "aws_autoscaling_group" "fleet" {
+  name                = "tier1-asg-lab"
+  min_size            = 1
+  desired_capacity    = 1
+  max_size             = 3
+  vpc_zone_identifier = var.subnet_ids
+  health_check_type   = "EC2"
+  launch_template {
+    id      = aws_launch_template.fleet.id
+    version = aws_launch_template.fleet.latest_version
+  }
+  tag {
+    key                 = "Environment"
+    value               = "lab"
+    propagate_at_launch = true
+  }
+}
+resource "aws_autoscaling_policy" "cpu_target" {
+  name                   = "tier1-asg-cpu-target"
+  autoscaling_group_name = aws_autoscaling_group.fleet.name
+  policy_type            = "TargetTrackingScaling"
+  target_tracking_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ASGAverageCPUUtilization"
+    }
+    target_value = 50
+  }
+}
+output "autoscaling_group_name" {
+  value = aws_autoscaling_group.fleet.name
+}
+~~~
+
+### Validate behavior
+
+Run fmt, init, validate and plan. Confirm subnets span AZs, the launch template points to the approved AMI and the role is least privilege. Apply in a disposable account. Generate a controlled workload only for a short period, then inspect ASG activities, scaling policy state and instance health. Scaling policies have warm-up and evaluation delays; do not expect instantaneous reaction.
+
+This example omits load balancer health checks, instance refresh, lifecycle hooks, warm pools, mixed instances and Spot. Add these as separate reviewed features based on workload requirements. Destroy the ASG and launch template after setting capacity to zero and verifying no workload depends on the instances.
