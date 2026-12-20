@@ -728,3 +728,36 @@ A Terraform plan is not a network test. The lab is complete only after DNS, rout
 - Flow Logs and relevant resolver/load balancer logs have ownership and retention.
 - Network changes are peer-reviewed, observable and reversible.
 - Cost ownership exists for NAT, endpoints, TGW, data transfer and logging.
+
+
+## 27. Guided AWS Console lab — build and verify a segmented VPC
+
+**Objective:** Create a small VPC with one public subnet and one private subnet, understand route-table association, and prove that routing and security rules are separate controls.
+
+**Cost and safety:** VPC, subnet, route-table and security-group resources are generally low/no direct hourly cost, but an Internet-facing load balancer, NAT Gateway, public IPv4 and data transfer can incur charges. This lab deliberately omits NAT Gateway to avoid ongoing cost. Do not attach production workloads.
+
+### Prerequisites
+- Disposable AWS account and a role permitted to create VPC resources.
+- A Region selected and recorded.
+- A CIDR range that does not overlap with existing connected networks.
+- No existing resources depend on the lab VPC.
+
+### Console procedure
+1. Open **VPC → Your VPCs → Create VPC**. Select VPC only. Name it tier1-vpc-lab; use IPv4 CIDR 10.40.0.0/16; enable DNS resolution and DNS hostnames. Do not add IPv6 for this first exercise.
+2. Open **Subnets → Create subnet**. Select the lab VPC and create public-a in one AZ with CIDR 10.40.1.0/24, and private-a in the same AZ with CIDR 10.40.11.0/24. For production, use multiple AZs and plan address capacity; this one-AZ exercise is lab-only.
+3. Open **Internet Gateways → Create internet gateway**, name it tier1-igw-lab, then attach it to the lab VPC.
+4. Open **Route Tables → Create route table**, name it public-rt, associate it with the lab VPC, and add route 0.0.0.0/0 targeting the new Internet Gateway. Associate only public-a.
+5. Create another route table named private-rt and associate it with private-a. Leave only the VPC-local route; do not add a default internet route.
+6. Select public-a and enable auto-assign public IPv4 only if you intend to launch a disposable test instance there. Do not interpret this setting as an access-control rule.
+7. Create security group public-test-sg with no inbound rule initially. Add only a temporary test rule from your current trusted public IP if you launch a test instance. Never use unrestricted SSH/RDP as a default.
+8. Review the Route table tab for each subnet and verify the associations and routes. Use the VPC resource map to inspect the topology.
+
+### Validation
+- Confirm public-a uses public-rt and has a default route to the IGW.
+- Confirm private-a uses private-rt and has no internet default route.
+- Confirm both subnets have the VPC-local route.
+- If a test instance is launched, verify its public address, SG and route separately. A route to the IGW alone does not provide internet reachability.
+- Use Reachability Analyzer for supported static path analysis, then perform an actual connection test from a disposable host.
+
+### Cleanup
+Terminate any test instances first. Delete custom security groups after removing dependencies, then route-table associations/routes, custom route tables, subnets, IGW attachment and IGW, and finally the VPC. Confirm the VPC is empty before deletion.
