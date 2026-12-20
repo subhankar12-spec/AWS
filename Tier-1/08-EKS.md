@@ -341,20 +341,21 @@ A full EKS cluster creates billable control-plane and worker resources. This exa
 terraform {
   required_version = ">= 1.5.0"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+    aws = { source = "hashicorp/aws", version = ">= 6.59, < 7.0" }
   }
 }
 provider "aws" { region = "us-east-1" }
 
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "~> 20.0"
+  version = "21.30.2"
 
-  cluster_name    = "platform-lab"
-  cluster_version = "1.30"
+  name               = "platform-lab"
+  kubernetes_version = "1.37"
 
-  cluster_endpoint_public_access  = true
-  cluster_endpoint_private_access = true
+  endpoint_public_access  = true
+  endpoint_private_access = true
+  enable_cluster_creator_admin_permissions = true
 
   vpc_id     = var.vpc_id
   subnet_ids = var.private_subnet_ids
@@ -380,7 +381,7 @@ variable "vpc_id" { type = string }
 variable "private_subnet_ids" { type = list(string) }
 ```
 
-This version value must be changed to a Kubernetes version currently supported by EKS in the selected Region and by the module. Public endpoint access is enabled here only to simplify a disposable lab; production should prefer private access or restrict public CIDRs. This code is not a complete production cluster module: it omits full logging, KMS, access-entry, add-on, security, network and cost controls.
+This example uses the current EKS-supported Kubernetes 1.37 version and terraform-aws-modules/eks 21.30.2 with AWS provider >= 6.59. Confirm version availability and module requirements in your target Region before applying. Public endpoint access is enabled here only to simplify a disposable lab; production should prefer private access or restrict public CIDRs. This code is not a complete production cluster module: it omits full logging, KMS, access-entry, add-on, security, network and cost controls.
 
 Before applying, inspect module documentation, format, validate and plan. Budget for EKS control plane, EC2, EBS, load balancers, NAT, endpoints, data transfer and logging. Destroy all lab resources after the exercise.
 
