@@ -416,3 +416,21 @@ Terraform should separate load balancer, listener, listener rules, target groups
 - What is the operational difference between instance and IP target types?
 - How do subnet IP exhaustion and cross-zone behavior affect load balancer availability?
 - How would you design ingress for public APIs and private internal services with different trust boundaries?
+
+
+## 23. Guided AWS Console lab — ALB listener and target health
+
+**Objective:** Build a small ALB path with two disposable targets and learn how listener rules, target registration and health checks interact.
+
+### Console procedure
+1. Prepare a disposable VPC with public subnets in at least two AZs and target instances in private subnets where possible. Ensure subnet free IP capacity is adequate.
+2. Open **EC2 → Target Groups → Create target group**. Choose Instances or IP addresses according to the lab target model, select HTTP, set the target port and configure a health-check path that returns the configured success code.
+3. Register two disposable targets and confirm their ports. Create a target security group that allows the application port only from the ALB security group.
+4. Open **EC2 → Load Balancers → Create load balancer → Application Load Balancer**. Select internet-facing only if the lab requires public access. Choose the public subnets and a dedicated ALB security group.
+5. Add an HTTP listener for the lab. In production, use HTTPS with an ACM certificate and a current TLS policy; do not send sensitive traffic over plain HTTP.
+6. Set the listener default action to forward to the target group. Add a second rule with a path condition if testing path-based routing.
+7. Wait for targets to become healthy. Inspect each target's health reason and compare with application logs.
+8. Stop the test process on one target and observe it become unhealthy; restart it and verify recovery. Observe how deregistration affects active connections.
+
+### Validation and cleanup
+Verify listener rule priority, target health, security-group references and actual HTTP response. Delete the ALB, listeners and target group, then terminate targets and remove lab security groups/network resources.
