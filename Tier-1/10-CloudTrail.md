@@ -407,3 +407,21 @@ Terraform should manage trail, S3 bucket policy, encryption, logging, retention/
 - How would you respond if an attacker disabled or modified CloudTrail?
 - Why should data-event selectors be scoped?
 - How do you distinguish API event time from log delivery time?
+
+
+## 25. Guided AWS Console lab — configure and verify a multi-Region trail
+
+**Objective:** Create a trail that records management events and delivers log files to a protected S3 bucket.
+
+### Console procedure
+1. Create a dedicated S3 bucket in a selected log-archive account or a disposable lab account. Keep Block Public Access enabled, enable bucket versioning if required by the retention design, and define a lifecycle/retention policy.
+2. Open **CloudTrail → Trails → Create trail**. Name it tier1-lab-trail and select the S3 destination bucket.
+3. Enable multi-Region trail coverage. Enable management events and include read and write events for the lab. Understand that data events are configured separately and can be high volume.
+4. Enable log file validation if required for the exercise. Configure CloudWatch Logs integration only if you have created the required log group and role permissions.
+5. Review data-event selectors. For the lab, scope S3 data events to a dedicated test bucket/prefix rather than all buckets in an account.
+6. Create the trail and verify its status. Perform a harmless API operation such as describing a resource or uploading a test object to the selected bucket.
+7. Open **CloudTrail → Event history** and locate the management event. Inspect event source, name, Region, identity and request ID.
+8. Inspect the S3 destination for delivered log objects after allowing for delivery delay. Verify that the bucket policy permits CloudTrail delivery and does not permit public access.
+
+### Validation and cleanup
+Confirm the trail covers the intended Region scope, management event selectors are correct, the test event appears in Event history and log files arrive in S3. Delete the trail and lab bucket only after preserving any evidence you want to retain.
