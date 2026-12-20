@@ -404,3 +404,30 @@ Terraform should use explicit repository settings and policy documents, avoid wi
 - How do lifecycle policies accidentally break rollback?
 - How do you design cross-account and cross-Region registry access?
 - What are the limits of container vulnerability scanning?
+
+
+## 24. Guided AWS Console lab — create a private ECR repository
+
+**Objective:** Configure repository-level controls and verify the image artifact lifecycle.
+
+**Cost warning:** Image storage, scanning, replication and data transfer may incur charges. Keep the image small and delete it after the exercise.
+
+### Console procedure
+1. Open **Amazon ECR → Private registry → Repositories → Create repository**.
+2. Set repository name tier1-lab/app. Choose private visibility. Select AES-256 encryption for the simplest lab, or a dedicated customer-managed KMS key if explicitly testing key permissions.
+3. Enable image scanning configuration appropriate to the account's current ECR scanning mode. Review whether scanning is scan-on-push or continuous and what findings are produced.
+4. Configure tag immutability for release tags. Review any exclusion behavior if the console exposes it.
+5. Create the repository and inspect its permissions and lifecycle policy tabs.
+6. Add a lifecycle policy only after reviewing a preview. For the lab, retain a small number of tagged release images and expire untagged images after a defined age; do not apply a policy that could remove deployed production digests.
+7. Authenticate Docker using the AWS CLI from a trusted local environment, build a minimal sample image and push a unique immutable tag.
+8. Inspect image details and record the digest. Compare tag and digest behavior by pushing a second tag for the same image digest.
+
+### Validation
+- Confirm repository is private and encrypted.
+- Confirm tag immutability settings.
+- Confirm the pushed image digest and scan status.
+- Confirm repository policy does not grant unintended cross-account or public access.
+- Test a pull using an intended read role and a denied role.
+
+### Cleanup
+Delete test images, then delete the repository. Remove any temporary credentials from the local Docker credential store and ensure no access keys were created for the exercise.
