@@ -438,3 +438,98 @@ Terraform should separate launch-template versions from ASG configuration and av
 
 ### Cleanup
 Set desired capacity to zero, delete the ASG, delete the launch template, then remove load balancer and target group if created. Terminate remaining instances and remove security groups only after dependencies are gone.
+
+
+## 27. Terraform lab — launch template, multi-AZ ASG and target tracking
+
+This example accepts an existing AMI, instance profile, security group and subnet IDs. It creates a small fleet and a target-tracking policy on average CPU. CPU is only a teaching metric; select a workload-appropriate metric in production.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+variable "ami_id" {
+  type = string
+}
+variable "subnet_ids" {
+  type = list(string)
+}
+variable "instance_profile_name" {
+  type = string
+}
+variable "security_group_id" {
+  type = string
+}
+resource "aws_launch_template" "fleet" {
+  name_prefix   = "tier1-asg-lab-"
+  image_id      = var.ami_id
+  instance_type = "t3.micro"
+  iam_instance_profile {
+    name = var.instance_profile_name
+  }
+  vpc_security_group_ids = [var.security_group_id]
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+  }
+  block_device_mappings {
+    device_name = "/dev/xvda"
+    ebs {
+      volume_type           = "gp3"
+      volume_size           = 10
+      encrypted             = true
+      delete_on_termination = true
+    }
+  }
+}
+resource "aws_autoscaling_group" "fleet" {
+  name                = "tier1-asg-lab"
+  min_size            = 1
+  desired_capacity    = 1
+  max_size             = 3
+  vpc_zone_identifier = var.subnet_ids
+  health_check_type   = "EC2"
+  launch_template {
+    id      = aws_launch_template.fleet.id
+    version = aws_launch_template.fleet.latest_version
+  }
+  tag {
+    key                 = "Environment"
+    value               = "lab"
+    propagate_at_launch = true
+  }
+}
+resource "aws_autoscaling_policy" "cpu_target" {
+  name                   = "tier1-asg-cpu-target"
+  autoscaling_group_name = aws_autoscaling_group.fleet.name
+  policy_type            = "TargetTrackingScaling"
+  target_tracking_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ASGAverageCPUUtilization"
+    }
+    target_value = 50
+  }
+}
+output "autoscaling_group_name" {
+  value = aws_autoscaling_group.fleet.name
+}
+~~~
+
+### Validate behavior
+
+Run fmt, init, validate and plan. Confirm subnets span AZs, the launch template points to the approved AMI and the role is least privilege. Apply in a disposable account. Generate a controlled workload only for a short period, then inspect ASG activities, scaling policy state and instance health. Scaling policies have warm-up and evaluation delays; do not expect instantaneous reaction.
+
+This example omits load balancer health checks, instance refresh, lifecycle hooks, warm pools, mixed instances and Spot. Add these as separate reviewed features based on workload requirements. Destroy the ASG and launch template after setting capacity to zero and verifying no workload depends on the instances.
