@@ -1,43 +1,45 @@
-# AWS Tier 2 — Production Engineering and Interview Library
+# AWS Tier 2 — Deep-Dive Service Handbooks
 
-Tier 2 extends the Tier 1 foundation into application delivery, managed data, event-driven integration, governance, content delivery and recovery.
+Tier 2 extends the Tier 1 foundation into DNS, managed databases, event-driven integration, CI/CD, governance, content delivery and recovery.
 
-## Service index
+## Service handbooks
 
-| # | Service | Handbook | Interview questions | Scenarios and labs |
-|---:|---|---|---|---|
-| 01 | Route 53 | [Read](./01-Route-53/handbook.md) | [Q&A](./01-Route-53/interview-questions.md) | [Labs](./01-Route-53/scenarios-and-labs.md) |
-| 02 | RDS | [Read](./02-RDS/handbook.md) | [Q&A](./02-RDS/interview-questions.md) | [Labs](./02-RDS/scenarios-and-labs.md) |
-| 03 | DynamoDB | [Read](./03-DynamoDB/handbook.md) | [Q&A](./03-DynamoDB/interview-questions.md) | [Labs](./03-DynamoDB/scenarios-and-labs.md) |
-| 04 | Secrets Manager | [Read](./04-Secrets-Manager/handbook.md) | [Q&A](./04-Secrets-Manager/interview-questions.md) | [Labs](./04-Secrets-Manager/scenarios-and-labs.md) |
-| 05 | SQS | [Read](./05-SQS/handbook.md) | [Q&A](./05-SQS/interview-questions.md) | [Labs](./05-SQS/scenarios-and-labs.md) |
-| 06 | SNS | [Read](./06-SNS/handbook.md) | [Q&A](./06-SNS/interview-questions.md) | [Labs](./06-SNS/scenarios-and-labs.md) |
-| 07 | Lambda | [Read](./07-Lambda/handbook.md) | [Q&A](./07-Lambda/interview-questions.md) | [Labs](./07-Lambda/scenarios-and-labs.md) |
-| 08 | CodeBuild | [Read](./08-CodeBuild/handbook.md) | [Q&A](./08-CodeBuild/interview-questions.md) | [Labs](./08-CodeBuild/scenarios-and-labs.md) |
-| 09 | CodeDeploy | [Read](./09-CodeDeploy/handbook.md) | [Q&A](./09-CodeDeploy/interview-questions.md) | [Labs](./09-CodeDeploy/scenarios-and-labs.md) |
-| 10 | CodePipeline | [Read](./10-CodePipeline/handbook.md) | [Q&A](./10-CodePipeline/interview-questions.md) | [Labs](./10-CodePipeline/scenarios-and-labs.md) |
-| 11 | Organizations | [Read](./11-Organizations/handbook.md) | [Q&A](./11-Organizations/interview-questions.md) | [Labs](./11-Organizations/scenarios-and-labs.md) |
-| 12 | AWS Config | [Read](./12-AWS-Config/handbook.md) | [Q&A](./12-AWS-Config/interview-questions.md) | [Labs](./12-AWS-Config/scenarios-and-labs.md) |
-| 13 | AWS Backup | [Read](./13-AWS-Backup/handbook.md) | [Q&A](./13-AWS-Backup/interview-questions.md) | [Labs](./13-AWS-Backup/scenarios-and-labs.md) |
-| 14 | CloudFront | [Read](./14-CloudFront/handbook.md) | [Q&A](./14-CloudFront/interview-questions.md) | [Labs](./14-CloudFront/scenarios-and-labs.md) |
+Each service is now documented in **one standalone Markdown file**. The file combines fundamentals, architecture, security, Console lab, Terraform lab, CLI, operations, troubleshooting, cost, interview questions and production readiness.
+
+| # | Service | Complete guide |
+|---:|---|---|
+| 01 | Route 53 | [01-Route-53.md](./01-Route-53.md) |
+| 02 | RDS | [02-RDS.md](./02-RDS.md) |
+| 03 | DynamoDB | [03-DynamoDB.md](./03-DynamoDB.md) |
+| 04 | Secrets Manager | [04-Secrets-Manager.md](./04-Secrets-Manager.md) |
+| 05 | SQS | [05-SQS.md](./05-SQS.md) |
+| 06 | SNS | [06-SNS.md](./06-SNS.md) |
+| 07 | Lambda | [07-Lambda.md](./07-Lambda.md) |
+| 08 | CodeBuild | [08-CodeBuild.md](./08-CodeBuild.md) |
+| 09 | CodeDeploy | [09-CodeDeploy.md](./09-CodeDeploy.md) |
+| 10 | CodePipeline | [10-CodePipeline.md](./10-CodePipeline.md) |
+| 11 | Organizations | [11-Organizations.md](./11-Organizations.md) |
+| 12 | AWS Config | [12-AWS-Config.md](./12-AWS-Config.md) |
+| 13 | AWS Backup | [13-AWS-Backup.md](./13-AWS-Backup.md) |
+| 14 | CloudFront | [14-CloudFront.md](./14-CloudFront.md) |
 
 ## Cross-service material
 
 - [Architecture patterns](./architecture-patterns.md): DNS, edge delivery, application data, asynchronous messaging, CI/CD, governance and recovery.
-- [Interview preparation](./interview-preparation.md): design frameworks, incident prompts and a study sequence.
+- [Interview preparation](./interview-preparation.md): design frameworks, incident prompts and study sequence.
 
-## Engineering standard
+## How to study each service
 
-Every design should make explicit: trust boundaries, request/data flow, failure domains, recovery objectives, observability, capacity limits, cost model and operational ownership. Production recommendations are distinguished from disposable lab shortcuts. Verify current quotas, regional availability and pricing in official AWS documentation before implementation.
+1. Read the concepts and draw the request/data flow from memory.
+2. Explain the security model and identify every trust boundary.
+3. Complete the AWS Console lab and verify the result.
+4. Recreate the same architecture with Terraform; understand every resource and dependency.
+5. Run the CLI checks and troubleshoot at least one controlled failure.
+6. Answer the interview questions aloud, including trade-offs and production scenarios.
+7. Review cost, quotas, regional support and cleanup before finishing.
 
-## Suggested sequence
+## Quality and safety notes
 
-1. Route 53 and CloudFront — request entry and global delivery.
-2. RDS and DynamoDB — managed relational and NoSQL data.
-3. Secrets Manager — credential lifecycle and workload integration.
-4. SQS, SNS and Lambda — decoupled event processing.
-5. CodeBuild, CodeDeploy and CodePipeline — delivery automation.
-6. Organizations and Config — account governance and compliance.
-7. AWS Backup — recovery engineering.
+The guides are intended as primary study references, but AWS service behavior, provider schemas, pricing, quotas and supported features evolve. Always validate the current official AWS documentation and Terraform provider schema before production use. Console and Terraform labs are designed for disposable environments; never run destructive exercises in shared or production accounts.
 
-Complete the handbook, draw the request flow, answer the interview bank aloud, then run labs in a sandbox. For every lab, verify cleanup and inspect billing before leaving resources running.
+A successful interview answer should connect concepts to a real operational decision: why this service, how it works, how it fails, how it is secured, how it is observed, how it recovers and what it costs.
