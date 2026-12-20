@@ -630,3 +630,24 @@ Use requests based on measured workload behavior, bin-packing, right-sized node 
 - Autoscaling and disruption policies have safe boundaries.
 - Admission and pod security controls match the threat model.
 - Cost ownership and cleanup of unused resources are defined.
+
+
+## 30. Guided AWS Console lab — inspect an EKS cluster and node group
+
+**Objective:** Understand cluster configuration, endpoint access, add-ons and managed node group lifecycle. This lab creates billable resources; use a short-lived disposable cluster.
+
+**Cost warning:** EKS cluster, EC2 nodes, EBS, load balancers, NAT, public IPv4 and CloudWatch logs can all incur charges. A cluster can cost money while idle. Set a reminder to delete it after the exercise.
+
+### Console procedure
+1. Open **EKS → Clusters → Add cluster → Create**. Choose a unique lab name and supported Kubernetes version. Select a cluster IAM role with the required EKS control-plane permissions.
+2. Configure VPC and subnets in at least two AZs. Review cluster endpoint public/private access. For a learning account, restrict public endpoint CIDRs to a trusted source; production should prefer private access or controlled network paths.
+3. Configure control-plane logging for the required log types and understand the ingestion/retention cost.
+4. Create the cluster and wait until Active. Inspect cluster networking, endpoint, certificate authority and access configuration.
+5. Open the cluster **Compute** tab and create a managed node group with a small instance type, private subnets where possible, and minimum/desired/maximum size kept low. Review node IAM role and disk settings.
+6. Inspect **Add-ons**. Review VPC CNI, CoreDNS and kube-proxy versions and compatibility. Do not upgrade add-ons blindly.
+7. Configure cluster access for a dedicated lab role using the cluster's supported access-entry mode. Avoid granting broad cluster-admin to a normal developer identity.
+8. From a workstation with kubectl configured, verify cluster context, nodes and system pods. Deploy a simple non-public workload and inspect scheduling and readiness.
+9. Inspect cluster events, node health, add-on status and CloudWatch control-plane logs if enabled.
+
+### Validation and cleanup
+Verify API access, node readiness, CoreDNS, CNI and workload scheduling. Confirm the intended IAM principal is authorized and an unrelated principal is not. Delete test workloads and services first, then node groups, add-ons/access entries as appropriate, and finally the EKS cluster. Remove separately created VPC/NAT/endpoints only after checking dependencies.
