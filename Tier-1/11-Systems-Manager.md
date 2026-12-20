@@ -466,3 +466,65 @@ Terraform should model instance profile, IAM policy, endpoint security groups an
 
 ### Cleanup
 Terminate the instance, delete the lab role after detaching it, and remove interface endpoints and their security groups if they were created solely for this exercise. Remove lab log groups only after retaining any evidence you need.
+
+
+## 27. Terraform lab — EC2 managed-node role and Session Manager prerequisites
+
+This snippet creates an EC2 role, instance profile and a managed-node policy attachment for a disposable lab. The AWS-managed policy is a convenient lab baseline; production permissions should be reviewed against the required Systems Manager features and endpoint configuration.
+
+~~~hcl
+terraform {
+  required_version = ">= 1.6.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+provider "aws" {
+  region = var.region
+}
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+data "aws_iam_policy_document" "ec2_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+resource "aws_iam_role" "managed_node" {
+  name               = "tier1-ssm-managed-node"
+  assume_role_policy = data.aws_iam_policy_document.ec2_trust.json
+  tags = {
+    Environment = "lab"
+    ManagedBy   = "Terraform"
+  }
+}
+resource "aws_iam_role_policy_attachment" "ssm_core" {
+  role       = aws_iam_role.managed_node.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+resource "aws_iam_instance_profile" "managed_node" {
+  name = "tier1-ssm-managed-node"
+  role = aws_iam_role.managed_node.name
+}
+output "instance_profile_name" {
+  value = aws_iam_instance_profile.managed_node.name
+}
+output "role_arn" {
+  value = aws_iam_role.managed_node.arn
+}
+~~~
+
+Attach the instance profile to a disposable EC2 instance. Provide network access to the required Systems Manager endpoints through NAT or interface endpoints. The role attachment alone does not make a node Online.
+
+### Verify and cleanup
+
+Confirm the node appears Online in Systems Manager, start a Session Manager session and execute a harmless Run Command. Then terminate the instance, delete the instance profile, detach the policy and delete the role. If endpoints were created, remove them only after confirming no other workload uses them.
