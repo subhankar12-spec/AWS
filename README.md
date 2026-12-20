@@ -21,6 +21,10 @@ Production-oriented AWS study material for DevOps and Cloud Engineers. The goal 
 
 Each service folder has a README with its learning sequence.
 
+## Tier 2 service library
+
+- [Tier 2 — 14 additional AWS services](./Tier-2/README.md) — managed databases, DNS, event-driven systems, CI/CD, governance, backup and content delivery.
+
 ## Cross-service architecture and interview practice
 
 - [Production architecture patterns](./architecture-patterns.md) — how Tier 1 services work together in real platforms.
