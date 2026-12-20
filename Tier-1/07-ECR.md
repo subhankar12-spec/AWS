@@ -141,7 +141,7 @@ Do not put registry passwords in shell history or logs. Use a temporary role ses
 terraform {
   required_version = ">= 1.5.0"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+    aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
 }
 provider "aws" { region = "us-east-1" }
