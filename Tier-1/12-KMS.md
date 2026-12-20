@@ -450,3 +450,30 @@ Terraform should model key, alias, policy, rotation and service integration sepa
 - What do Multi-Region keys solve and what do they not solve?
 - How do you reduce KMS request pressure without creating unacceptable key-caching risk?
 - How would you migrate encrypted data to a new key without downtime?
+
+
+## 26. Guided AWS Console lab — create and test a customer-managed KMS key
+
+**Objective:** Create a symmetric encryption key, configure a deliberate alias and rotation setting where supported, test encrypt/decrypt authorization and observe audit events.
+
+**Cost and safety:** Customer-managed KMS keys have ongoing charges and API request charges. Use a dedicated lab key and non-sensitive plaintext. Do not use this key for production data.
+
+### Console procedure
+1. Open **Key Management Service → Customer managed keys → Create key**. Select Symmetric and Encrypt and decrypt. Select the Region and key material origin appropriate for the lab; AWS KMS is the simplest managed option.
+2. Add an alias such as alias/tier1-lab-key and tags identifying owner, environment and purpose.
+3. On the key administrators page, select only the lab administrator role. On key users, select a separate test role that will perform encryption/decryption. Do not give every account user key administration.
+4. Review the generated key policy before finishing. Understand which permissions are granted directly and whether IAM delegation is enabled for the account.
+5. Open the key details and enable automatic rotation if supported for the selected key type. Record the key ARN and key state.
+6. Use the CLI or an approved test client to encrypt a harmless short value and decrypt the returned ciphertext using the intended test role. Then switch to a role without permission and confirm the operation is denied.
+7. Open **CloudTrail → Event history** and inspect the KMS API events. Verify the principal, operation, Region and key identifier.
+8. Review grants and aliases. Confirm that the alias points to the intended key and that an alias is not itself a cryptographic key.
+
+### Validation
+- Key state is Enabled and the alias resolves to the intended key ARN.
+- Authorized role can encrypt/decrypt the test value.
+- Unauthorized role is denied.
+- CloudTrail records the cryptographic operations.
+- Rotation configuration is visible and appropriate for the key type.
+
+### Cleanup
+Delete test ciphertext and any dependent lab resources. Schedule key deletion only after confirming that no bucket, volume, snapshot, log group or backup depends on the key. Understand the mandatory waiting period and irreversibility before confirming deletion.
